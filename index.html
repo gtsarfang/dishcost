@@ -87,8 +87,14 @@
               <p class="muted">Enter what you paid for the pack and how much the dish uses.</p>
             </div>
             <div class="servings-field">
-              <label for="servings">Servings</label>
-              <input id="servings" type="number" min="1" step="1" inputmode="numeric" value="1">
+              <select id="servingMode" class="serving-mode-select" aria-label="Set servings by">
+                <option value="count">Servings</option>
+                <option value="size">Serving size</option>
+              </select>
+              <input id="servings" type="number" min="1" step="1" inputmode="numeric" value="1" aria-label="Servings">
+              <input id="servingSize" class="serving-size-input" type="number" min="0" step="any" inputmode="decimal" placeholder="e.g. 180" aria-label="Serving size amount" hidden>
+              <select id="servingSizeUnit" class="serving-unit-select" aria-label="Serving size unit" hidden></select>
+              <span id="computedServings" class="computed-servings" hidden></span>
             </div>
           </div>
 
@@ -114,7 +120,7 @@
             </div>
           </div>
 
-          <p class="editor-footnote">Units convert automatically within weight (g/kg/lb), volume (ml/L) and count (each). Cups aren’t converted to grams because that depends on the ingredient. A recipe used as an ingredient is measured in its servings. Total weight adds up weight ingredients only; each and ml/L items are listed separately.</p>
+          <p class="editor-footnote">Units convert automatically within weight (g/kg/lb), volume (ml/L) and count (each). Cups aren’t converted to grams because that depends on the ingredient. Servings can be a count or a serving size (for example 180 g); with a serving size, the app divides it into the matching total weight, volume or each count. A recipe used as an ingredient is measured in its servings. Total weight adds up weight ingredients only; each and ml/L items are listed separately.</p>
         </section>
 
         <aside class="summary" aria-label="Price summary">

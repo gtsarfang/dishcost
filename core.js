@@ -17,6 +17,7 @@
 
   const DEFAULT_PACK_UNIT = "kg";
   const DEFAULT_AMOUNT_UNIT = "g";
+  const DEFAULT_SERVING_SIZE_UNIT = "g";
 
   function isBlank(value) {
     return String(value == null ? "" : value).trim() === "";
@@ -131,7 +132,12 @@
       return invalidResult("Finish “" + name + "” first.", { rate });
     }
     if (!sub.servingsValid) {
-      return invalidResult("“" + name + "” needs servings of at least 1.", { rate });
+      return invalidResult(
+        recipe.servingMode === "size"
+          ? "“" + name + "” needs a valid serving size."
+          : "“" + name + "” needs servings of at least 1.",
+        { rate }
+      );
     }
     if (isBlank(amountRaw)) {
       return incompleteResult("Enter how many servings to use.", { rate });
@@ -266,6 +272,44 @@
     return qty;
   }
 
+  function resolveServings(dish, quantities) {
+    if (dish && dish.servingMode === "size") {
+      const unitInfo = UNITS[unitFor(dish.servingSizeUnit, DEFAULT_SERVING_SIZE_UNIT)];
+      const size = parseNumber(dish.servingSize);
+      if (!Number.isFinite(size) || size <= 0) {
+        return { valid: false, servings: 1, error: "Enter a serving size above 0." };
+      }
+      const total =
+        unitInfo.family === "weight"
+          ? quantities.weight
+          : unitInfo.family === "volume"
+            ? quantities.volume
+            : quantities.count;
+      if (!(total > 0)) {
+        const familyHint =
+          unitInfo.family === "weight"
+            ? "weight ingredients (g/kg/lb)"
+            : unitInfo.family === "volume"
+              ? "volume ingredients (ml/L)"
+              : "ingredients counted in each";
+        return {
+          valid: false,
+          servings: 1,
+          error: "Add " + familyHint + " to calculate servings from the serving size."
+        };
+      }
+      return { valid: true, servings: total / (size * unitInfo.factor), error: "" };
+    }
+
+    const rawServings = parseNumber(dish && dish.servings);
+    const valid = Number.isFinite(rawServings) && rawServings > 0;
+    return {
+      valid,
+      servings: valid ? rawServings : 1,
+      error: valid ? "" : "Servings must be at least 1."
+    };
+  }
+
   function calculateDishInternal(dish, options, ctx) {
     const safeDish = dish && typeof dish === "object" ? dish : {};
     const increment =
@@ -299,9 +343,9 @@
       addQuantity(quantities, ingredientQuantity(row, ctx));
     }
 
-    const rawServings = parseNumber(safeDish.servings);
-    const servingsValid = Number.isFinite(rawServings) && rawServings > 0;
-    const servings = servingsValid ? rawServings : 1;
+    const servingInfo = resolveServings(safeDish, quantities);
+    const servings = servingInfo.servings;
+    const servingsValid = servingInfo.valid;
     const costPerServing = totalCost / servings;
     const exactPrice = costPerServing / TARGET_FOOD_COST;
     const roundedPrice = roundUpTo(exactPrice, increment);
@@ -313,6 +357,7 @@
       invalidCount,
       servings,
       servingsValid,
+      servingsError: servingInfo.error,
       costPerServing,
       exactPrice,
       roundedPrice,
@@ -427,6 +472,9 @@
       id,
       name: typeof raw.name === "string" ? raw.name.slice(0, 160) : "",
       servings: isBlank(raw.servings) ? "1" : toInputString(raw.servings),
+      servingMode: raw.servingMode === "size" ? "size" : "count",
+      servingSize: toInputString(raw.servingSize),
+      servingSizeUnit: unitFor(raw.servingSizeUnit, DEFAULT_SERVING_SIZE_UNIT),
       ingredients,
       createdAt: typeof raw.createdAt === "string" && raw.createdAt ? raw.createdAt : now,
       updatedAt: typeof raw.updatedAt === "string" && raw.updatedAt ? raw.updatedAt : now
@@ -457,6 +505,7 @@
     UNITS,
     DEFAULT_PACK_UNIT,
     DEFAULT_AMOUNT_UNIT,
+    DEFAULT_SERVING_SIZE_UNIT,
     parseNumber,
     rowHasAnyInput,
     ingredientCost,

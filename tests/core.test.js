@@ -264,6 +264,145 @@ test("ignores circular recipe rows when totalling weight", () => {
   assert.equal(calc.weightGrams, 100);
 });
 
+test("calculates servings from a serving size in weight, volume and count", () => {
+  const mousse = {
+    servings: "1",
+    servingMode: "size",
+    servingSize: "180",
+    servingSizeUnit: "g",
+    ingredients: [
+      row({ packPrice: "10", packSize: "1", packUnit: "kg", amount: "500", amountUnit: "g" }),
+      row({ id: "ing-2", name: "Foie gras", packPrice: "30", packSize: "1", packUnit: "kg", amount: "200", amountUnit: "g" }),
+      row({ id: "ing-3", name: "Truffle", packPrice: "100", packSize: "1", packUnit: "kg", amount: "20", amountUnit: "g" })
+    ]
+  };
+  const calc = Core.calculateDish(mousse);
+  assert.equal(calc.weightGrams, 720);
+  assert.equal(calc.servings, 4);
+  assert.equal(calc.servingsValid, true);
+  assert.equal(calc.weightPerServingGrams, 180);
+  assert.equal(calc.totalCost, 13);
+  assert.equal(calc.costPerServing, 3.25);
+  assert.equal(calc.roundedPrice, 10);
+
+  const sizeKg = Core.calculateDish(Object.assign({}, mousse, { servingSize: "0.2", servingSizeUnit: "kg" }));
+  assert.ok(Math.abs(sizeKg.servings - 3.6) < 0.000001);
+  const sizeLb = Core.calculateDish(Object.assign({}, mousse, { servingSize: "0.5", servingSizeUnit: "lb" }));
+  assert.ok(Math.abs(sizeLb.servings - 720 / 226.796185) < 0.000001);
+
+  const eggs = {
+    servings: "1",
+    servingMode: "size",
+    servingSize: "2",
+    servingSizeUnit: "each",
+    ingredients: [row({ name: "Egg", packPrice: "3.60", packSize: "12", packUnit: "each", amount: "12", amountUnit: "each" })]
+  };
+  const eggCalc = Core.calculateDish(eggs);
+  assert.equal(eggCalc.servings, 6);
+  assert.equal(eggCalc.costPerServing, 0.6);
+
+  const stock = {
+    servings: "1",
+    servingMode: "size",
+    servingSize: "250",
+    servingSizeUnit: "ml",
+    ingredients: [row({ name: "Stock", packPrice: "4", packSize: "1", packUnit: "l", amount: "1", amountUnit: "l" })]
+  };
+  const stockCalc = Core.calculateDish(stock);
+  assert.equal(stockCalc.servings, 4);
+  assert.equal(stockCalc.costPerServing, 1);
+});
+
+test("reports serving size problems and falls back to one serving", () => {
+  const base = {
+    servings: "1",
+    servingMode: "size",
+    servingSize: "",
+    servingSizeUnit: "g",
+    ingredients: [row({ packPrice: "10", packSize: "1", packUnit: "kg", amount: "500", amountUnit: "g" })]
+  };
+  const missing = Core.calculateDish(base);
+  assert.equal(missing.servingsValid, false);
+  assert.equal(missing.servings, 1);
+  assert.match(missing.servingsError, /serving size/i);
+
+  const zero = Core.calculateDish(Object.assign({}, base, { servingSize: "0" }));
+  assert.equal(zero.servingsValid, false);
+  assert.match(zero.servingsError, /above 0/i);
+
+  const noWeight = Core.calculateDish({
+    servings: "1",
+    servingMode: "size",
+    servingSize: "100",
+    servingSizeUnit: "g",
+    ingredients: [row({ name: "Egg", packPrice: "3.60", packSize: "12", packUnit: "each", amount: "2", amountUnit: "each" })]
+  });
+  assert.equal(noWeight.servingsValid, false);
+  assert.match(noWeight.servingsError, /weight ingredients/i);
+  assert.equal(noWeight.countEach, 2);
+
+  const countMode = Core.calculateDish({ servings: "0", servingMode: "count", ingredients: [] });
+  assert.equal(countMode.servingsValid, false);
+  assert.match(countMode.servingsError, /at least 1/i);
+});
+
+test("nested recipes use servings calculated from a serving size", () => {
+  const dishes = [
+    {
+      id: "mousse",
+      name: "Mousse",
+      servings: "1",
+      servingMode: "size",
+      servingSize: "250",
+      servingSizeUnit: "g",
+      ingredients: [row({ packPrice: "13", packSize: "1", packUnit: "kg", amount: "1", amountUnit: "kg" })]
+    },
+    {
+      id: "chicken",
+      name: "Stuffed chicken",
+      servings: "1",
+      servingMode: "count",
+      ingredients: [
+        row({ id: "ing-breast", name: "Chicken breast", packPrice: "6", packSize: "1", packUnit: "kg", amount: "200", amountUnit: "g" }),
+        { id: "ing-mousse", type: "recipe", recipeId: "mousse", amount: "2" }
+      ]
+    }
+  ];
+  const lookup = (id) => dishes.find((dish) => dish.id === id) || null;
+  const mousse = Core.calculateDish(dishes[0], { lookupRecipe: lookup });
+  assert.equal(mousse.servings, 4);
+  assert.equal(mousse.costPerServing, 3.25);
+
+  const chicken = Core.calculateDish(dishes[1], { lookupRecipe: lookup });
+  // 200 g chicken + 2 servings x 250 g = 700 g; cost 1.20 + 6.50 = 7.70.
+  assert.equal(chicken.weightGrams, 700);
+  assert.ok(Math.abs(chicken.totalCost - 7.7) < 0.000001);
+  assert.equal(chicken.weightPerServingGrams, 700);
+});
+
+test("normalizes serving size fields in backups", () => {
+  let counter = 0;
+  const makeId = (prefix) => prefix + "-new-" + ++counter;
+  const backup = Core.normalizeBackup(
+    {
+      dishes: [
+        { id: "old", name: "Old", ingredients: [] },
+        { id: "sized", name: "Sized", servings: "1", servingMode: "size", servingSize: 180, servingSizeUnit: "kg", ingredients: [] },
+        { id: "bad", name: "Bad", servingMode: "weird", servingSizeUnit: "cups", ingredients: [] }
+      ]
+    },
+    makeId
+  );
+  assert.equal(backup.dishes[0].servingMode, "count");
+  assert.equal(backup.dishes[0].servingSize, "");
+  assert.equal(backup.dishes[0].servingSizeUnit, "g");
+  assert.equal(backup.dishes[1].servingMode, "size");
+  assert.equal(backup.dishes[1].servingSize, "180");
+  assert.equal(backup.dishes[1].servingSizeUnit, "kg");
+  assert.equal(backup.dishes[2].servingMode, "count");
+  assert.equal(backup.dishes[2].servingSizeUnit, "g");
+});
+
 test("blocks missing, incomplete, and circular recipe references", () => {
   const dishes = [
     { id: "a", name: "A", servings: "1", ingredients: [{ id: "a-b", type: "recipe", recipeId: "b", amount: "1" }] },

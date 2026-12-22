@@ -35,7 +35,11 @@
     saveStatus: document.getElementById("saveStatus"),
     duplicateBtn: document.getElementById("duplicateBtn"),
     deleteBtn: document.getElementById("deleteBtn"),
+    servingMode: document.getElementById("servingMode"),
     servings: document.getElementById("servings"),
+    servingSize: document.getElementById("servingSize"),
+    servingSizeUnit: document.getElementById("servingSizeUnit"),
+    computedServings: document.getElementById("computedServings"),
     ingredientRows: document.getElementById("ingredientRows"),
     addIngredientBtn: document.getElementById("addIngredientBtn"),
     addRecipeBtn: document.getElementById("addRecipeBtn"),
@@ -101,6 +105,9 @@
         id: makeId("dish"),
         name: "",
         servings: "1",
+        servingMode: "count",
+        servingSize: "",
+        servingSizeUnit: Core.DEFAULT_SERVING_SIZE_UNIT,
         ingredients: [createIngredient()],
         createdAt: now,
         updatedAt: now
@@ -256,6 +263,10 @@
     return formatQuantity(count, "each", 2);
   }
 
+  function formatServings(value) {
+    return new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 }).format(value);
+  }
+
   function getCurrencySymbol() {
     try {
       const parts = new Intl.NumberFormat(undefined, {
@@ -296,6 +307,16 @@
       option.value = code;
       option.textContent = code;
       els.currencySelect.appendChild(option);
+    });
+  }
+
+  function populateServingUnits() {
+    els.servingSizeUnit.replaceChildren();
+    Object.keys(Core.UNITS).forEach((unit) => {
+      const option = document.createElement("option");
+      option.value = unit;
+      option.textContent = Core.UNITS[unit].label;
+      els.servingSizeUnit.appendChild(option);
     });
   }
 
@@ -657,7 +678,7 @@
 
     let hint;
     if (!calc.servingsValid) {
-      hint = "Servings must be at least 1.";
+      hint = calc.servingsError || "Servings must be at least 1.";
     } else if (calc.invalidCount > 0) {
       hint =
         calc.invalidCount +
@@ -682,11 +703,34 @@
     els.summaryHint.textContent = hint;
   }
 
+  function updateServingsUI(calc) {
+    const active = getActive();
+    if (!active) return;
+    const bySize = active.servingMode === "size";
+    els.servings.hidden = bySize;
+    els.servings.disabled = bySize;
+    els.servingSize.hidden = !bySize;
+    els.servingSize.disabled = !bySize;
+    els.servingSizeUnit.hidden = !bySize;
+    els.servingSizeUnit.disabled = !bySize;
+    if (bySize) {
+      const rounded = Math.round(calc.servings * 100) / 100;
+      els.computedServings.textContent = calc.servingsValid
+        ? "= " + formatServings(rounded) + (rounded === 1 ? " serving" : " servings")
+        : "—";
+      els.computedServings.hidden = false;
+    } else {
+      els.computedServings.hidden = true;
+      els.computedServings.textContent = "";
+    }
+  }
+
   function updateComputedUI() {
     const active = getActive();
     if (!active) return;
     const increment = getRoundingIncrement();
     const calc = Core.calculateDish(active, { roundingIncrement: increment, lookupRecipe });
+    updateServingsUI(calc);
 
     active.ingredients.forEach((ingredient) => {
       const row = els.ingredientRows.querySelector(
@@ -753,7 +797,10 @@
     ensureActiveHasRow();
 
     els.dishName.value = active.name;
+    els.servingMode.value = active.servingMode === "size" ? "size" : "count";
     els.servings.value = active.servings;
+    els.servingSize.value = active.servingSize || "";
+    els.servingSizeUnit.value = active.servingSizeUnit || Core.DEFAULT_SERVING_SIZE_UNIT;
     els.duplicateBtn.disabled = Core.isEmptyDish(active);
     els.deleteBtn.disabled = false;
 
@@ -785,6 +832,36 @@
     const active = getActive();
     if (!active) return;
     active.servings = event.target.value;
+    touchActive();
+    persist();
+    updateComputedUI();
+  }
+
+  function handleServingModeChange(event) {
+    const active = getActive();
+    if (!active) return;
+    active.servingMode = event.target.value === "size" ? "size" : "count";
+    touchActive();
+    persist();
+    updateComputedUI();
+    if (active.servingMode === "size") els.servingSize.focus();
+  }
+
+  function handleServingSizeInput(event) {
+    const active = getActive();
+    if (!active) return;
+    active.servingSize = event.target.value;
+    touchActive();
+    persist();
+    updateComputedUI();
+  }
+
+  function handleServingSizeUnitChange(event) {
+    const active = getActive();
+    if (!active) return;
+    active.servingSizeUnit = Core.UNITS[event.target.value]
+      ? event.target.value
+      : Core.DEFAULT_SERVING_SIZE_UNIT;
     touchActive();
     persist();
     updateComputedUI();
@@ -980,6 +1057,9 @@
       id: makeId("dish"),
       name: (active.name.trim() ? active.name.trim() + " (copy)" : "Untitled dish (copy)").slice(0, 160),
       servings: active.servings,
+      servingMode: active.servingMode,
+      servingSize: active.servingSize,
+      servingSizeUnit: active.servingSizeUnit,
       ingredients: active.ingredients.map((ingredient) =>
         Object.assign({}, ingredient, { id: makeId("ing") })
       ),
@@ -1137,7 +1217,10 @@
       if (item) loadDish(item.dataset.dishId);
     });
     els.dishName.addEventListener("input", handleNameInput);
+    els.servingMode.addEventListener("change", handleServingModeChange);
     els.servings.addEventListener("input", handleServingsInput);
+    els.servingSize.addEventListener("input", handleServingSizeInput);
+    els.servingSizeUnit.addEventListener("change", handleServingSizeUnitChange);
     els.duplicateBtn.addEventListener("click", duplicateActiveDish);
     els.deleteBtn.addEventListener("click", deleteActiveDish);
     els.addIngredientBtn.addEventListener("click", addIngredient);
@@ -1170,6 +1253,7 @@
 
   function init() {
     populateCurrencies();
+    populateServingUnits();
     cleanupEmptyDishes();
     if (!getActive()) {
       const dish = createDish();

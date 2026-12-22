@@ -413,12 +413,23 @@ button {
   box-shadow: 0 2px 8px rgba(48, 38, 24, 0.03);
 }
 
-.servings-field label {
+.serving-mode-select {
+  padding: 2px 2px 2px 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--muted);
   font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: var(--muted);
+  cursor: pointer;
+}
+
+.serving-mode-select:focus-visible,
+.serving-unit-select:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 .servings-field input {
@@ -432,6 +443,33 @@ button {
   font-weight: 700;
   text-align: right;
   font-variant-numeric: tabular-nums;
+}
+
+.servings-field .serving-size-input {
+  width: 84px;
+}
+
+.serving-unit-select {
+  height: 26px;
+  padding: 0 2px 0 8px;
+  border: 0;
+  border-left: 1px solid var(--line-soft);
+  outline: none;
+  background: transparent;
+  color: var(--muted-dark);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.computed-servings {
+  padding-left: 8px;
+  border-left: 1px solid var(--line-soft);
+  color: var(--muted-dark);
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .servings-field:focus-within {
@@ -1219,6 +1257,8 @@ input[type="number"]::-webkit-outer-spin-button {
 
   .servings-field {
     align-self: flex-start;
+    flex-wrap: wrap;
+    max-width: 100%;
   }
 
   .ingredients-card {

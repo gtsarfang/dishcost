@@ -1,4 +1,4 @@
-const CACHE_NAME = "dishcost-v1.2.1";
+const CACHE_NAME = "dishcost-v1.3.0";
 const APP_SHELL = [
   "./",
   "./index.html",
