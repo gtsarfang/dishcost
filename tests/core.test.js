@@ -123,6 +123,126 @@ test("rounds up to the chosen increment and handles exact boundaries", () => {
   assert.equal(Core.roundUpTo(0, 0.5), 0);
 });
 
+test("uses a portion of another recipe as an ingredient", () => {
+  const dishes = [
+    {
+      id: "mousse",
+      name: "Truffle mousse",
+      servings: "4",
+      ingredients: [row({ packPrice: "4", packSize: "1", packUnit: "kg", amount: "500", amountUnit: "g" })]
+    },
+    {
+      id: "chicken",
+      name: "Stuffed chicken",
+      servings: "1",
+      ingredients: [
+        row({ id: "ing-chicken", name: "Chicken breast", packPrice: "3", packSize: "1", packUnit: "kg", amount: "1", amountUnit: "kg" }),
+        { id: "ing-mousse", type: "recipe", recipeId: "mousse", amount: "1.5" }
+      ]
+    }
+  ];
+  const lookup = (id) => dishes.find((dish) => dish.id === id) || null;
+
+  const mousse = Core.calculateDish(dishes[0], { lookupRecipe: lookup });
+  assert.equal(mousse.totalCost, 2);
+  assert.equal(mousse.costPerServing, 0.5);
+
+  const chicken = Core.calculateDish(dishes[1], { lookupRecipe: lookup });
+  assert.equal(chicken.totalCost, 3.75);
+  assert.equal(chicken.validCount, 2);
+  assert.equal(Core.ingredientCost(dishes[1].ingredients[1], { lookupRecipe: lookup }).cost, 0.75);
+});
+
+test("resolves recipes nested more than one level deep", () => {
+  const dishes = [
+    { id: "stock", name: "Stock", servings: "2", ingredients: [row({ packPrice: "6", packSize: "1", packUnit: "kg", amount: "1", amountUnit: "kg" })] },
+    { id: "sauce", name: "Sauce", servings: "1", ingredients: [{ id: "sauce-stock", type: "recipe", recipeId: "stock", amount: "1" }, row({ id: "sauce-butter", name: "Butter", packPrice: "2", packSize: "1", packUnit: "kg", amount: "100", amountUnit: "g" })] },
+    { id: "dish", name: "Plated dish", servings: "1", ingredients: [{ id: "dish-sauce", type: "recipe", recipeId: "sauce", amount: "2" }] }
+  ];
+  const lookup = (id) => dishes.find((dish) => dish.id === id) || null;
+  const calc = Core.calculateDish(dishes[2], { lookupRecipe: lookup });
+  // Stock is $3/serving, sauce is $3.20 total, plated dish uses 2 servings of sauce.
+  assert.equal(calc.totalCost, 6.4);
+  assert.equal(calc.validCount, 1);
+});
+
+test("blocks missing, incomplete, and circular recipe references", () => {
+  const dishes = [
+    { id: "a", name: "A", servings: "1", ingredients: [{ id: "a-b", type: "recipe", recipeId: "b", amount: "1" }] },
+    { id: "b", name: "B", servings: "1", ingredients: [{ id: "b-a", type: "recipe", recipeId: "a", amount: "1" }] },
+    { id: "incomplete", name: "Incomplete", servings: "1", ingredients: [row({ packPrice: "" })] },
+    { id: "complete", name: "Complete", servings: "1", ingredients: [row({ packPrice: "2", packSize: "1", packUnit: "kg", amount: "1", amountUnit: "kg" })] },
+    { id: "uses-incomplete", name: "Uses incomplete", servings: "1", ingredients: [{ id: "ui-row", type: "recipe", recipeId: "incomplete", amount: "1" }] }
+  ];
+  const lookup = (id) => dishes.find((dish) => dish.id === id) || null;
+
+  const cycle = Core.calculateDish(dishes[0], { lookupRecipe: lookup });
+  assert.equal(cycle.cycle, true);
+  assert.equal(cycle.invalidCount, 1);
+  assert.equal(cycle.totalCost, 0);
+
+  const missing = Core.ingredientCost({ id: "m", type: "recipe", recipeId: "nope", amount: "1" }, { lookupRecipe: lookup });
+  assert.equal(missing.invalid, true);
+  assert.match(missing.error, /not found/i);
+
+  const unfinished = Core.calculateDish(dishes[4], { lookupRecipe: lookup });
+  assert.equal(unfinished.invalidCount, 1);
+  assert.equal(unfinished.totalCost, 0);
+
+  const noAmount = Core.ingredientCost({ id: "na", type: "recipe", recipeId: "complete", amount: "" }, { lookupRecipe: lookup });
+  assert.equal(noAmount.incomplete, true);
+  assert.equal(noAmount.rate, 2);
+  assert.match(noAmount.error, /servings to use/i);
+
+  assert.equal(Core.canUseRecipeAsIngredient(dishes, "a", "b"), false);
+  assert.equal(Core.canUseRecipeAsIngredient(dishes, "b", "a"), false);
+  assert.equal(Core.canUseRecipeAsIngredient(dishes, "a", "a"), false);
+});
+
+test("allows valid recipe links and rejects indirect loops", () => {
+  const dishes = [
+    { id: "mousse", name: "Mousse", servings: "1", ingredients: [] },
+    { id: "chicken", name: "Chicken", servings: "1", ingredients: [{ id: "c-m", type: "recipe", recipeId: "mousse", amount: "1" }] },
+    { id: "sauce", name: "Sauce", servings: "1", ingredients: [{ id: "s-c", type: "recipe", recipeId: "chicken", amount: "1" }] }
+  ];
+  assert.equal(Core.canUseRecipeAsIngredient(dishes, "chicken", "mousse"), true);
+  assert.equal(Core.canUseRecipeAsIngredient(dishes, "sauce", "mousse"), true);
+  // Mousse cannot use Sauce, because Sauce uses Chicken which uses Mousse.
+  assert.equal(Core.canUseRecipeAsIngredient(dishes, "mousse", "sauce"), false);
+  assert.equal(Core.canUseRecipeAsIngredient(dishes, "mousse", "chicken"), false);
+});
+
+test("recipe rows count as ingredient input", () => {
+  const dish = { name: "", ingredients: [{ id: "r", type: "recipe", recipeId: "mousse", amount: "" }] };
+  assert.equal(Core.isEmptyDish(dish), false);
+  assert.equal(Core.rowHasAnyInput(dish.ingredients[0]), true);
+});
+
+test("normalizes recipe rows in backups and upgrades old rows to items", () => {
+  let counter = 0;
+  const makeId = (prefix) => prefix + "-new-" + ++counter;
+  const backup = Core.normalizeBackup(
+    {
+      dishes: [
+        {
+          id: "d1",
+          name: "Parent",
+          ingredients: [
+            { id: "old-row", name: "Flour", packPrice: "2", packSize: "1", packUnit: "kg", amount: "100", amountUnit: "g" },
+            { id: "recipe-row", type: "recipe", recipeId: "sub", amount: "2" }
+          ]
+        }
+      ]
+    },
+    makeId
+  );
+  assert.equal(backup.dishes[0].ingredients[0].type, "item");
+  assert.equal(backup.dishes[0].ingredients[1].type, "recipe");
+  assert.equal(backup.dishes[0].ingredients[1].recipeId, "sub");
+  assert.equal(backup.dishes[0].ingredients[1].amount, "2");
+  assert.equal(backup.dishes[0].ingredients[1].packPrice, "");
+});
+
 test("identifies empty dishes but not named dishes or dishes with ingredient input", () => {
   assert.equal(Core.isEmptyDish({ name: "", ingredients: [row({ name: "", packPrice: "", packSize: "", amount: "" })] }), true);
   assert.equal(Core.isEmptyDish({ name: "Soup", ingredients: [] }), false);

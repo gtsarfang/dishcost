@@ -38,6 +38,7 @@
     servings: document.getElementById("servings"),
     ingredientRows: document.getElementById("ingredientRows"),
     addIngredientBtn: document.getElementById("addIngredientBtn"),
+    addRecipeBtn: document.getElementById("addRecipeBtn"),
     suggestedPrice: document.getElementById("suggestedPrice"),
     priceNote: document.getElementById("priceNote"),
     minimumPrice: document.getElementById("minimumPrice"),
@@ -77,7 +78,9 @@
     return Object.assign(
       {
         id: makeId("ing"),
+        type: "item",
         name: "",
+        recipeId: "",
         packPrice: "",
         packSize: "",
         packUnit: Core.DEFAULT_PACK_UNIT,
@@ -135,6 +138,22 @@
 
   function getActive() {
     return state.dishes.find((dish) => dish.id === state.activeId) || null;
+  }
+
+  function lookupRecipe(id) {
+    return state.dishes.find((dish) => dish.id === id) || null;
+  }
+
+  function recipeName(dish) {
+    return dish && dish.name.trim() ? dish.name.trim() : "Untitled dish";
+  }
+
+  function ingredientLabel(ingredient) {
+    if (ingredient && ingredient.type === "recipe") {
+      const recipe = lookupRecipe(ingredient.recipeId);
+      return recipe ? "recipe " + recipeName(recipe) : "recipe";
+    }
+    return ingredient && ingredient.name.trim() ? ingredient.name.trim() : "ingredient";
   }
 
   function sortedDishes() {
@@ -232,7 +251,10 @@
   }
 
   function getCalculation() {
-    return Core.calculateDish(getActive(), { roundingIncrement: getRoundingIncrement() });
+    return Core.calculateDish(getActive(), {
+      roundingIncrement: getRoundingIncrement(),
+      lookupRecipe
+    });
   }
 
   function showToast(message, type) {
@@ -281,7 +303,7 @@
 
         const price = document.createElement("span");
         price.className = "dish-item-price";
-        const calc = Core.calculateDish(dish, { roundingIncrement: increment });
+        const calc = Core.calculateDish(dish, { roundingIncrement: increment, lookupRecipe });
         if (calc.validCount > 0) {
           price.textContent = formatMoney(calc.roundedPrice);
         } else {
@@ -325,7 +347,129 @@
     return select;
   }
 
+  function getRecipeOptions(parentId, currentRecipeId) {
+    const options = state.dishes
+      .filter((dish) => dish.id !== parentId && !Core.isEmptyDish(dish))
+      .sort((a, b) => recipeName(a).localeCompare(recipeName(b), undefined, { sensitivity: "base" }))
+      .map((dish) => {
+        const allowed = Core.canUseRecipeAsIngredient(state.dishes, parentId, dish.id);
+        return {
+          id: dish.id,
+          name: recipeName(dish),
+          loop: !allowed,
+          disabled: !allowed && dish.id !== currentRecipeId
+        };
+      });
+
+    if (currentRecipeId && !options.some((option) => option.id === currentRecipeId)) {
+      options.unshift({ id: currentRecipeId, name: "Missing recipe", loop: false, disabled: false });
+    }
+    return options;
+  }
+
+  function buildRecipeRow(ingredient) {
+    const row = document.createElement("div");
+    row.className = "ingredient-row is-recipe";
+    row.dataset.id = ingredient.id;
+
+    const selectId = "ing-" + ingredient.id + "-recipe";
+    const amountId = "ing-" + ingredient.id + "-amount";
+
+    const recipeSelect = document.createElement("select");
+    recipeSelect.className = "input recipe-select";
+    recipeSelect.id = selectId;
+    recipeSelect.dataset.field = "recipeId";
+
+    const placeholder = document.createElement("option");
+    placeholder.value = "";
+    placeholder.textContent = "Choose a recipe…";
+    recipeSelect.appendChild(placeholder);
+
+    const active = getActive();
+    getRecipeOptions(active ? active.id : "", ingredient.recipeId).forEach((optionInfo) => {
+      const option = document.createElement("option");
+      option.value = optionInfo.id;
+      option.textContent =
+        optionInfo.name + (optionInfo.loop ? " (would create a loop)" : "");
+      option.disabled = Boolean(optionInfo.disabled);
+      recipeSelect.appendChild(option);
+    });
+    recipeSelect.value = ingredient.recipeId || "";
+    if (recipeSelect.selectedIndex >= 0) {
+      recipeSelect.title = recipeSelect.options[recipeSelect.selectedIndex].textContent;
+    }
+
+    const info = document.createElement("div");
+    info.className = "recipe-info";
+    const badge = document.createElement("span");
+    badge.className = "recipe-badge";
+    badge.textContent = "Recipe";
+    const rate = document.createElement("span");
+    rate.className = "recipe-rate is-empty";
+    rate.textContent = "Not costed yet";
+    info.append(badge, rate);
+
+    const amountInput = document.createElement("input");
+    amountInput.className = "input";
+    amountInput.id = amountId;
+    amountInput.type = "number";
+    amountInput.dataset.field = "amount";
+    amountInput.min = "0";
+    amountInput.step = "any";
+    amountInput.inputMode = "decimal";
+    amountInput.placeholder = "e.g. 1";
+    amountInput.value = ingredient.amount;
+
+    const unit = document.createElement("span");
+    unit.className = "unit-static";
+    unit.textContent = "servings";
+
+    const amountGroup = document.createElement("div");
+    amountGroup.className = "input-group";
+    amountGroup.append(amountInput, unit);
+
+    const costField = document.createElement("div");
+    costField.className = "field field-cost";
+    const costLabel = document.createElement("span");
+    costLabel.className = "field-label";
+    costLabel.textContent = "Cost / share";
+    const costStack = document.createElement("div");
+    costStack.className = "cost-stack";
+    const costOutput = document.createElement("output");
+    costOutput.className = "row-cost is-empty";
+    costOutput.textContent = "—";
+    const shareOutput = document.createElement("span");
+    shareOutput.className = "row-share is-empty";
+    shareOutput.textContent = "—";
+    costStack.append(costOutput, shareOutput);
+    costField.append(costLabel, costStack);
+
+    const removeButton = document.createElement("button");
+    removeButton.type = "button";
+    removeButton.className = "row-remove";
+    removeButton.setAttribute("aria-label", "Remove " + ingredientLabel(ingredient));
+    removeButton.title = "Remove recipe";
+    removeButton.innerHTML = TRASH_ICON;
+
+    const error = document.createElement("p");
+    error.className = "row-error";
+    error.hidden = true;
+
+    row.append(
+      makeField("field-name", "Recipe", selectId, recipeSelect),
+      info,
+      makeField("field-amount", "Servings used", amountId, amountGroup),
+      costField,
+      removeButton,
+      error
+    );
+
+    return row;
+  }
+
   function buildIngredientRow(ingredient, symbol) {
+    if (ingredient.type === "recipe") return buildRecipeRow(ingredient);
+
     const row = document.createElement("div");
     row.className = "ingredient-row";
     row.dataset.id = ingredient.id;
@@ -415,7 +559,7 @@
     const removeButton = document.createElement("button");
     removeButton.type = "button";
     removeButton.className = "row-remove";
-    removeButton.setAttribute("aria-label", "Remove " + (ingredient.name.trim() || "ingredient"));
+    removeButton.setAttribute("aria-label", "Remove " + ingredientLabel(ingredient));
     removeButton.title = "Remove ingredient";
     removeButton.innerHTML = TRASH_ICON;
 
@@ -484,7 +628,7 @@
         calc.incompleteCount +
         " ingredient" +
         (calc.incompleteCount === 1 ? " still needs" : "s still need") +
-        " a pack price, pack size or amount.";
+        " a price, amount or recipe choice.";
     } else if (calc.validCount === 0) {
       hint = "Add ingredient costs to see your price.";
     } else {
@@ -501,7 +645,7 @@
     const active = getActive();
     if (!active) return;
     const increment = getRoundingIncrement();
-    const calc = Core.calculateDish(active, { roundingIncrement: increment });
+    const calc = Core.calculateDish(active, { roundingIncrement: increment, lookupRecipe });
 
     active.ingredients.forEach((ingredient) => {
       const row = els.ingredientRows.querySelector(
@@ -509,9 +653,10 @@
       );
       if (!row) return;
 
-      const result = Core.ingredientCost(ingredient);
+      const result = Core.ingredientCost(ingredient, { lookupRecipe });
       const costOutput = row.querySelector(".row-cost");
       const shareOutput = row.querySelector(".row-share");
+      const rateOutput = row.querySelector(".recipe-rate");
       const error = row.querySelector(".row-error");
       const removeButton = row.querySelector(".row-remove");
 
@@ -521,6 +666,16 @@
       } else {
         costOutput.textContent = "—";
         costOutput.classList.add("is-empty");
+      }
+
+      if (rateOutput) {
+        if (result.rate !== null && Number.isFinite(result.rate)) {
+          rateOutput.textContent = "1 serving = " + formatMoney(result.rate);
+          rateOutput.classList.remove("is-empty");
+        } else {
+          rateOutput.textContent = "Not costed yet";
+          rateOutput.classList.add("is-empty");
+        }
       }
 
       const share = result.valid ? Core.percentageOf(result.cost, calc.totalCost) : null;
@@ -543,10 +698,7 @@
       }
 
       if (removeButton) {
-        removeButton.setAttribute(
-          "aria-label",
-          "Remove " + (ingredient.name.trim() || "ingredient")
-        );
+        removeButton.setAttribute("aria-label", "Remove " + ingredientLabel(ingredient));
       }
     });
 
@@ -613,6 +765,19 @@
     if (!ingredient) return;
 
     ingredient[field] = target.value;
+    if (
+      field === "recipeId" &&
+      ingredient.type === "recipe" &&
+      target.value &&
+      String(ingredient.amount || "").trim() === ""
+    ) {
+      ingredient.amount = "1";
+      const amountInput = rowElement.querySelector('[data-field="amount"]');
+      if (amountInput) amountInput.value = "1";
+    }
+    if (field === "recipeId" && target.tagName === "SELECT" && target.selectedIndex >= 0) {
+      target.title = target.options[target.selectedIndex].textContent;
+    }
     touchActive();
     persist();
     updateComputedUI();
@@ -658,6 +823,39 @@
     updateComputedUI();
   }
 
+  function addRecipeRow() {
+    const active = getActive();
+    if (!active) return;
+    const otherDishes = state.dishes.filter(
+      (dish) => dish.id !== active.id && !Core.isEmptyDish(dish)
+    );
+    const hasCandidate = otherDishes.some((dish) =>
+      Core.canUseRecipeAsIngredient(state.dishes, active.id, dish.id)
+    );
+    if (!hasCandidate) {
+      showToast(
+        otherDishes.length > 0
+          ? "No recipe can be used here — that would create a recipe loop."
+          : "Save another dish first, then you can use it as an ingredient.",
+        "error"
+      );
+      return;
+    }
+
+    const ingredient = createIngredient({
+      type: "recipe",
+      recipeId: "",
+      amount: "",
+      packPrice: "",
+      packSize: ""
+    });
+    active.ingredients.push(ingredient);
+    touchActive();
+    persist();
+    renderIngredients({ id: ingredient.id, field: "recipeId" });
+    updateComputedUI();
+  }
+
   function removeIngredient(id) {
     const active = getActive();
     if (!active) return;
@@ -699,14 +897,24 @@
   function deleteActiveDish() {
     const active = getActive();
     if (!active) return;
-    if (
-      !Core.isEmptyDish(active) &&
-      !window.confirm(
-        'Delete "' + (active.name.trim() || "Untitled dish") + '"? This can’t be undone.'
-      )
-    ) {
-      return;
+    const usedBy = state.dishes.filter(
+      (dish) =>
+        dish.id !== active.id &&
+        dish.ingredients.some(
+          (row) => row.type === "recipe" && row.recipeId === active.id
+        )
+    );
+    let confirmMessage =
+      'Delete "' + recipeName(active) + '"? This can’t be undone.';
+    if (usedBy.length > 0) {
+      confirmMessage =
+        'Delete "' +
+        recipeName(active) +
+        '"? It’s used in ' +
+        usedBy.map((dish) => '"' + recipeName(dish) + '"').join(", ") +
+        ". Those rows will need a new recipe. This can’t be undone.";
     }
+    if (!Core.isEmptyDish(active) && !window.confirm(confirmMessage)) return;
 
     state.dishes = state.dishes.filter((dish) => dish.id !== active.id);
     cleanupEmptyDishes(null);
@@ -753,7 +961,7 @@
 
     const payload = {
       app: "DishCost",
-      version: 1,
+      version: 2,
       exportedAt: nowIso(),
       currency: state.currency,
       dishes
@@ -892,6 +1100,7 @@
     els.duplicateBtn.addEventListener("click", duplicateActiveDish);
     els.deleteBtn.addEventListener("click", deleteActiveDish);
     els.addIngredientBtn.addEventListener("click", addIngredient);
+    els.addRecipeBtn.addEventListener("click", addRecipeRow);
     els.ingredientRows.addEventListener("input", handleIngredientInput);
     els.ingredientRows.addEventListener("change", (event) => {
       if (event.target instanceof Element && event.target.tagName === "SELECT") {

@@ -691,6 +691,13 @@ input[type="number"]::-webkit-outer-spin-button {
   color: var(--danger);
 }
 
+.ingredient-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 8px;
+}
+
 .btn-add {
   width: 100%;
   height: 40px;
@@ -702,10 +709,80 @@ input[type="number"]::-webkit-outer-spin-button {
   font-size: 13px;
 }
 
+.ingredient-actions .btn-add {
+  margin-top: 0;
+}
+
 .btn-add:hover {
   border-color: var(--accent);
   background: #fff4ec;
   color: var(--accent-dark);
+}
+
+.btn-add-recipe {
+  border-style: solid;
+  border-color: #e4d8c7;
+}
+
+.recipe-select {
+  cursor: pointer;
+  padding-right: 24px;
+}
+
+.recipe-info {
+  grid-column: span 2;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  min-width: 0;
+  padding: 0 2px;
+}
+
+.recipe-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent-dark);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  line-height: 1.4;
+  text-transform: uppercase;
+}
+
+.recipe-rate {
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--muted-dark);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.3;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.recipe-rate.is-empty {
+  color: #b5aa98;
+  font-weight: 500;
+}
+
+.unit-static {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 68px;
+  height: 100%;
+  padding: 0 6px;
+  border-left: 1px solid var(--line-soft);
+  background: #fbf7ef;
+  color: var(--muted-dark);
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
 }
 
 .editor-footnote {
@@ -1149,6 +1226,11 @@ input[type="number"]::-webkit-outer-spin-button {
   .ingredient-row .field-name {
     grid-column: 1 / -1;
     padding-right: 38px;
+  }
+
+  .ingredient-row.is-recipe .recipe-info,
+  .ingredient-row.is-recipe .field-amount {
+    grid-column: 1 / -1;
   }
 
   .ingredient-row .field-cost {

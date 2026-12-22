@@ -40,8 +40,15 @@
     return Object.prototype.hasOwnProperty.call(UNITS, value) ? value : fallback;
   }
 
+  function isRecipeRow(row) {
+    return Boolean(row && typeof row === "object" && row.type === "recipe");
+  }
+
   function rowHasAnyInput(row) {
     if (!row || typeof row !== "object") return false;
+    if (isRecipeRow(row)) {
+      return !isBlank(row.recipeId) || !isBlank(row.amount);
+    }
     return (
       !isBlank(row.name) ||
       !isBlank(row.packPrice) ||
@@ -50,10 +57,108 @@
     );
   }
 
-  function ingredientCost(row) {
+  function emptyResult() {
+    return {
+      valid: false, empty: true, incomplete: false, invalid: false,
+      cost: null, error: "", cycle: false, rate: null
+    };
+  }
+
+  function incompleteResult(error, extra) {
+    return Object.assign(
+      {
+        valid: false, empty: false, incomplete: true, invalid: false,
+        cost: null, error: error || "", cycle: false, rate: null
+      },
+      extra || {}
+    );
+  }
+
+  function invalidResult(error, extra) {
+    return Object.assign(
+      {
+        valid: false, empty: false, incomplete: false, invalid: true,
+        cost: null, error, cycle: false, rate: null
+      },
+      extra || {}
+    );
+  }
+
+  function validResult(cost, extra) {
+    return Object.assign(
+      {
+        valid: true, empty: false, incomplete: false, invalid: false,
+        cost, error: "", cycle: false, rate: null
+      },
+      extra || {}
+    );
+  }
+
+  function recipeIngredientCost(row, ctx) {
+    const recipeId = typeof row.recipeId === "string" ? row.recipeId.trim() : "";
+    const amountRaw = row.amount;
+
+    if (!recipeId) {
+      return incompleteResult(isBlank(amountRaw) ? "" : "Pick a recipe to use.");
+    }
+
+    const lookup = ctx && typeof ctx.lookupRecipe === "function" ? ctx.lookupRecipe : null;
+    if (!lookup) return invalidResult("Recipe not found.");
+    const recipe = lookup(recipeId);
+    if (!recipe) return invalidResult("Recipe not found. It may have been deleted.");
+
+    const name = String(recipe.name || "").trim() || "Untitled dish";
+    if (ctx.stack && ctx.stack.has(recipe.id)) {
+      return invalidResult("Recipe loop: this recipe can’t use itself.", { cycle: true });
+    }
+
+    const sub = calculateDishInternal(recipe, {}, ctx);
+    if (sub.cycle) {
+      return invalidResult("Recipe loop: this recipe can’t use itself.", { cycle: true });
+    }
+
+    const subComplete =
+      sub.validCount > 0 &&
+      sub.invalidCount === 0 &&
+      sub.incompleteCount === 0 &&
+      sub.servingsValid;
+    const rate = subComplete ? sub.costPerServing : null;
+
+    if (sub.validCount === 0 && sub.invalidCount === 0 && sub.incompleteCount === 0) {
+      return invalidResult("“" + name + "” has no costed ingredients yet.", { rate });
+    }
+    if (sub.invalidCount > 0 || sub.incompleteCount > 0) {
+      return invalidResult("Finish “" + name + "” first.", { rate });
+    }
+    if (!sub.servingsValid) {
+      return invalidResult("“" + name + "” needs servings of at least 1.", { rate });
+    }
+    if (isBlank(amountRaw)) {
+      return incompleteResult("Enter how many servings to use.", { rate });
+    }
+
+    const amount = parseNumber(amountRaw);
+    if (!Number.isFinite(amount) || amount < 0) {
+      return invalidResult("Amount used must be 0 or more.", { rate });
+    }
+
+    return validResult(sub.costPerServing * amount, { rate });
+  }
+
+  function ingredientCost(row, options) {
     const safeRow = row && typeof row === "object" ? row : {};
-    if (!rowHasAnyInput(safeRow)) {
-      return { valid: false, empty: true, incomplete: false, invalid: false, cost: null, error: "" };
+    if (!rowHasAnyInput(safeRow)) return emptyResult();
+
+    if (isRecipeRow(safeRow)) {
+      const ctx =
+        options && options.stack
+          ? options
+          : {
+              lookupRecipe: options && options.lookupRecipe,
+              cache: new Map(),
+              stack: new Set()
+            };
+      return recipeIngredientCost(safeRow, ctx);
     }
 
     const packPriceRaw = safeRow.packPrice;
@@ -63,7 +168,7 @@
     const amountUnit = unitFor(safeRow.amountUnit, DEFAULT_AMOUNT_UNIT);
 
     if (isBlank(packPriceRaw) || isBlank(packSizeRaw) || isBlank(amountRaw)) {
-      return { valid: false, empty: false, incomplete: true, invalid: false, cost: null, error: "" };
+      return incompleteResult("");
     }
 
     const packPrice = parseNumber(packPriceRaw);
@@ -71,38 +176,26 @@
     const amount = parseNumber(amountRaw);
 
     if (!Number.isFinite(packPrice) || packPrice < 0) {
-      return {
-        valid: false, empty: false, incomplete: false, invalid: true, cost: null,
-        error: "Pack price must be 0 or more."
-      };
+      return invalidResult("Pack price must be 0 or more.");
     }
     if (!Number.isFinite(packSize) || packSize <= 0) {
-      return {
-        valid: false, empty: false, incomplete: false, invalid: true, cost: null,
-        error: "Pack size must be more than 0."
-      };
+      return invalidResult("Pack size must be more than 0.");
     }
     if (!Number.isFinite(amount) || amount < 0) {
-      return {
-        valid: false, empty: false, incomplete: false, invalid: true, cost: null,
-        error: "Amount used must be 0 or more."
-      };
+      return invalidResult("Amount used must be 0 or more.");
     }
 
     const packUnitInfo = UNITS[packUnit];
     const amountUnitInfo = UNITS[amountUnit];
     if (packUnitInfo.family !== amountUnitInfo.family) {
-      return {
-        valid: false, empty: false, incomplete: false, invalid: true, cost: null,
-        error: "Pack and amount units must match (g/kg, ml/L, or each)."
-      };
+      return invalidResult("Pack and amount units must match (g/kg, ml/L, or each).");
     }
 
     const cost =
       (packPrice / (packSize * packUnitInfo.factor)) *
       (amount * amountUnitInfo.factor);
 
-    return { valid: true, empty: false, incomplete: false, invalid: false, cost, error: "" };
+    return validResult(cost);
   }
 
   function percentageOf(part, whole) {
@@ -119,26 +212,32 @@
     return Math.round(steps * increment * 1e6) / 1e6;
   }
 
-  function calculateDish(dish, options) {
+  function calculateDishInternal(dish, options, ctx) {
     const safeDish = dish && typeof dish === "object" ? dish : {};
     const increment =
       options && Number.isFinite(options.roundingIncrement) && options.roundingIncrement > 0
         ? options.roundingIncrement
         : 0.5;
-    const rows = Array.isArray(safeDish.ingredients) ? safeDish.ingredients : [];
+    const dishId = typeof safeDish.id === "string" && safeDish.id ? safeDish.id : null;
 
+    if (dishId && ctx.cache.has(dishId)) return ctx.cache.get(dishId);
+    if (dishId) ctx.stack.add(dishId);
+
+    const rows = Array.isArray(safeDish.ingredients) ? safeDish.ingredients : [];
     let totalCost = 0;
     let validCount = 0;
     let incompleteCount = 0;
     let invalidCount = 0;
+    let cycle = false;
 
     for (const row of rows) {
-      const result = ingredientCost(row);
+      const result = ingredientCost(row, ctx);
       if (result.valid) {
         totalCost += result.cost;
         validCount += 1;
       } else if (result.invalid) {
         invalidCount += 1;
+        if (result.cycle) cycle = true;
       } else if (result.incomplete) {
         incompleteCount += 1;
       }
@@ -151,7 +250,7 @@
     const exactPrice = costPerServing / TARGET_FOOD_COST;
     const roundedPrice = roundUpTo(exactPrice, increment);
 
-    return {
+    const result = {
       totalCost,
       validCount,
       incompleteCount,
@@ -161,8 +260,29 @@
       costPerServing,
       exactPrice,
       roundedPrice,
-      roundingIncrement: increment
+      roundingIncrement: increment,
+      cycle
     };
+
+    if (dishId) {
+      ctx.stack.delete(dishId);
+      if (!cycle) ctx.cache.set(dishId, result);
+    }
+
+    return result;
+  }
+
+  function calculateDish(dish, options) {
+    const increment =
+      options && Number.isFinite(options.roundingIncrement) && options.roundingIncrement > 0
+        ? options.roundingIncrement
+        : 0.5;
+    const ctx = {
+      lookupRecipe: options && typeof options.lookupRecipe === "function" ? options.lookupRecipe : null,
+      cache: new Map(),
+      stack: new Set()
+    };
+    return calculateDishInternal(dish, { roundingIncrement: increment }, ctx);
   }
 
   function isEmptyDish(dish) {
@@ -172,15 +292,55 @@
     return !rows.some(rowHasAnyInput);
   }
 
+  function recipeUsesDish(dishId, targetId, lookup, seen) {
+    if (dishId === targetId) return true;
+    if (!dishId || typeof lookup !== "function") return false;
+    const visited = seen || new Set();
+    if (visited.has(dishId)) return false;
+    visited.add(dishId);
+
+    const dish = lookup(dishId);
+    if (!dish || !Array.isArray(dish.ingredients)) return false;
+
+    return dish.ingredients.some((row) => {
+      if (!isRecipeRow(row) || isBlank(row.recipeId)) return false;
+      return recipeUsesDish(String(row.recipeId).trim(), targetId, lookup, visited);
+    });
+  }
+
+  function canUseRecipeAsIngredient(dishes, parentId, childId) {
+    if (!childId || childId === parentId) return false;
+    const list = Array.isArray(dishes) ? dishes : [];
+    const byId = new Map(list.map((dish) => [dish.id, dish]));
+    if (!byId.has(childId)) return false;
+    return !recipeUsesDish(childId, parentId, (id) => byId.get(id) || null, new Set());
+  }
+
   function normalizeIngredient(raw, makeId, seenIds) {
     const safe = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
     let id = typeof safe.id === "string" && safe.id.trim() ? safe.id.trim().slice(0, 100) : "";
     if (!id || seenIds.has(id)) id = makeId("ing");
     seenIds.add(id);
 
+    if (safe.type === "recipe") {
+      return {
+        id,
+        type: "recipe",
+        name: "",
+        recipeId: typeof safe.recipeId === "string" ? safe.recipeId.trim().slice(0, 100) : "",
+        packPrice: "",
+        packSize: "",
+        packUnit: DEFAULT_PACK_UNIT,
+        amount: toInputString(safe.amount),
+        amountUnit: DEFAULT_AMOUNT_UNIT
+      };
+    }
+
     return {
       id,
+      type: "item",
       name: typeof safe.name === "string" ? safe.name.slice(0, 160) : "",
+      recipeId: "",
       packPrice: toInputString(safe.packPrice),
       packSize: toInputString(safe.packSize),
       packUnit: unitFor(safe.packUnit, DEFAULT_PACK_UNIT),
@@ -228,7 +388,7 @@
         ? data.currency
         : null;
 
-    return { version: 1, currency, dishes };
+    return { version: 2, currency, dishes };
   }
 
   return {
@@ -242,6 +402,7 @@
     percentageOf,
     roundUpTo,
     calculateDish,
+    canUseRecipeAsIngredient,
     isEmptyDish,
     normalizeBackup
   };

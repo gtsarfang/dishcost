@@ -102,13 +102,19 @@
               <span></span>
             </div>
             <div id="ingredientRows" class="ingredient-rows"></div>
-            <button id="addIngredientBtn" class="btn btn-add" type="button">
-              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
-              Add ingredient
-            </button>
+            <div class="ingredient-actions">
+              <button id="addIngredientBtn" class="btn btn-add" type="button">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+                Add ingredient
+              </button>
+              <button id="addRecipeBtn" class="btn btn-add btn-add-recipe" type="button">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3z"/><path d="M5 17a3 3 0 0 1 3-3h11M9 8h6M9 11.5h4"/></svg>
+                Use a recipe
+              </button>
+            </div>
           </div>
 
-          <p class="editor-footnote">Units convert automatically within weight (g/kg/lb), volume (ml/L) and count (each). Cups aren’t converted to grams because that depends on the ingredient.</p>
+          <p class="editor-footnote">Units convert automatically within weight (g/kg/lb), volume (ml/L) and count (each). Cups aren’t converted to grams because that depends on the ingredient. A recipe used as an ingredient is measured in its servings.</p>
         </section>
 
         <aside class="summary" aria-label="Price summary">

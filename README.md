@@ -14,11 +14,21 @@ A small installable web app for pricing dishes at **33% food cost**.
   - Minimum menu price at 33% food cost (`cost per serving ÷ 0.33`)
   - Suggested menu price, rounded up to the nearest 0.50 (or nearest 1 for zero-decimal currencies)
 - Each ingredient row shows its cost and its percentage of the dish's total ingredient cost.
+- A saved dish can be used as an ingredient in another dish with **Use a recipe**. Enter how many of its servings the parent dish uses.
 - Dishes save automatically in the browser on that computer.
 - Export creates one JSON backup file. Import merges dishes from a backup file.
 - Install it as a desktop app from Edge or Chrome: open the live link, then use the install icon in the address bar or the **Install app** button.
 
 Recipes and costs stay on the device. Nothing is uploaded to a server. The app code is hosted publicly on GitHub Pages; no recipe data is in the repository.
+
+## Using one recipe inside another
+
+1. Build and save the component recipe first, for example a mousse. Set its **Servings** to the number of portions the batch makes.
+2. Open the parent dish and click **Use a recipe**.
+3. Pick the component recipe and enter how many of its servings the parent uses. Choosing a recipe fills in 1 serving by default.
+4. The parent row shows the component's cost per serving and its share of the parent dish. It updates automatically when the component's ingredients or servings change.
+
+Recipe links are blocked from creating loops, such as a mousse that uses the chicken that uses the mousse. Deleting a recipe that is used elsewhere warns first; the affected rows then show as missing until a new recipe is chosen. Export includes all dishes, so recipe links keep working when the backup is imported elsewhere.
 
 ## Sharing recipes
 
