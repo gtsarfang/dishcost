@@ -27,6 +27,22 @@ test("costs an ingredient across units of the same family", () => {
     Core.ingredientCost(row({ name: "Egg", packPrice: "3.60", packSize: "12", packUnit: "each", amount: "2", amountUnit: "each" })).cost,
     0.6
   );
+  assert.equal(
+    Core.ingredientCost(row({ packPrice: "4", packSize: "1", packUnit: "lb", amount: "0.5", amountUnit: "lb" })).cost,
+    2
+  );
+  assert.ok(
+    Math.abs(
+      Core.ingredientCost(row({ packPrice: "4", packSize: "1", packUnit: "lb", amount: "250", amountUnit: "g" })).cost -
+        2.2046226218
+    ) < 0.000001
+  );
+  assert.ok(
+    Math.abs(
+      Core.ingredientCost(row({ packPrice: "8", packSize: "2", packUnit: "kg", amount: "1", amountUnit: "lb" })).cost -
+        1.81436948
+    ) < 0.000001
+  );
 });
 
 test("rejects mismatched unit families and zero pack sizes", () => {

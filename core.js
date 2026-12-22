@@ -9,6 +9,7 @@
   const UNITS = {
     g: { label: "g", family: "weight", factor: 1 },
     kg: { label: "kg", family: "weight", factor: 1000 },
+    lb: { label: "lb", family: "weight", factor: 453.59237 },
     ml: { label: "ml", family: "volume", factor: 1 },
     l: { label: "L", family: "volume", factor: 1000 },
     each: { label: "each", family: "count", factor: 1 }

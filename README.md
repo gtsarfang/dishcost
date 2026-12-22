@@ -27,7 +27,7 @@ A single shared live recipe list is intentionally left for a later phase.
 
 ## Notes and limits
 
-- Units convert automatically within weight (g/kg), volume (ml/L), and count (each). Cups are not converted to grams because that depends on the ingredient.
+- Units convert automatically within weight (g/kg/lb), volume (ml/L), and count (each). Cups are not converted to grams because that depends on the ingredient.
 - Clearing the browser's site data removes locally saved recipes. Export a backup first.
 - Fixed at 33% food cost in this version.
 - Tested on Windows with Microsoft Edge. The layout also works on narrower screens.
