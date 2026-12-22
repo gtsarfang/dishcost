@@ -60,3 +60,7 @@ Then open `http://127.0.0.1:8765/`.
 ```powershell
 node --test tests/core.test.js
 ```
+
+## License
+
+MIT — see [LICENSE](LICENSE). You can copy, modify, and share DishCost, including as your own fork.
