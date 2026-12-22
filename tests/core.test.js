@@ -228,6 +228,7 @@ test("scales nested recipe weight and count by the servings used", () => {
   const lookup = (id) => dishes.find((dish) => dish.id === id) || null;
   const mousse = Core.calculateDish(dishes[0], { lookupRecipe: lookup });
   assert.equal(mousse.weightGrams, 720);
+  assert.equal(mousse.weightPerServingGrams, 180);
   assert.equal(mousse.countEach, 1);
 
   const chicken = Core.calculateDish(dishes[1], { lookupRecipe: lookup });

@@ -318,6 +318,7 @@
       roundedPrice,
       roundingIncrement: increment,
       weightGrams: quantities.weight,
+      weightPerServingGrams: quantities.weight / servings,
       volumeMl: quantities.volume,
       countEach: quantities.count,
       quantityIncomplete: quantities.incomplete,

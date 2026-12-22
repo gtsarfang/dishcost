@@ -1097,20 +1097,20 @@ input[type="number"]::-webkit-outer-spin-button {
   }
 
   .summary-details {
-    grid-row: 1 / span 4;
+    grid-row: 1 / span 5;
     margin-top: 0;
   }
 
   .weight-note {
-    grid-row: 5;
-  }
-
-  .summary-hint {
     grid-row: 6;
   }
 
-  .formula-note {
+  .summary-hint {
     grid-row: 7;
+  }
+
+  .formula-note {
+    grid-row: 8;
   }
 }
 

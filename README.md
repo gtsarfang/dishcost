@@ -14,7 +14,7 @@ A small installable web app for pricing dishes at **33% food cost**.
   - Minimum menu price at 33% food cost (`cost per serving ÷ 0.33`)
   - Suggested menu price, rounded up to the nearest 0.50 (or nearest 1 for zero-decimal currencies)
 - Each ingredient row shows its cost and its percentage of the dish's total ingredient cost.
-- The summary shows the dish's **Total weight** in grams, adding g/kg/lb ingredients together (including portions of sub-recipes). `each` and ml/L items are listed separately below it because they don't convert to weight.
+- The summary shows the dish's **Total weight** and **Weight per serving** in grams, adding g/kg/lb ingredients together (including portions of sub-recipes). `each` and ml/L items are listed separately below it because they don't convert to weight.
 - A saved dish can be used as an ingredient in another dish with **Use a recipe**. Enter how many of its servings the parent dish uses.
 - Dishes save automatically in the browser on that computer.
 - Export creates one JSON backup file. Import merges dishes from a backup file.

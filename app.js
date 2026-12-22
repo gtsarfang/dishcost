@@ -45,6 +45,7 @@
     ingredientCost: document.getElementById("ingredientCost"),
     costPerServing: document.getElementById("costPerServing"),
     totalWeight: document.getElementById("totalWeight"),
+    servingWeight: document.getElementById("servingWeight"),
     weightNote: document.getElementById("weightNote"),
     summaryHint: document.getElementById("summaryHint"),
     toast: document.getElementById("toast")
@@ -639,6 +640,7 @@
 
     const hasQuantity = calc.weightGrams > 0 || calc.volumeMl > 0 || calc.countEach > 0;
     els.totalWeight.textContent = hasQuantity ? formatWeight(calc.weightGrams) : "—";
+    els.servingWeight.textContent = hasQuantity ? formatWeight(calc.weightPerServingGrams) : "—";
 
     const otherQuantities = [];
     if (calc.volumeMl > 0) otherQuantities.push(formatVolume(calc.volumeMl));
