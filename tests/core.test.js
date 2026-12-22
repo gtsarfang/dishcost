@@ -166,6 +166,103 @@ test("resolves recipes nested more than one level deep", () => {
   assert.equal(calc.validCount, 1);
 });
 
+test("totals dish weight across g, kg and lb and lists each and volume separately", () => {
+  const dish = {
+    servings: "1",
+    ingredients: [
+      row({ packPrice: "10", packSize: "1", packUnit: "kg", amount: "500", amountUnit: "g" }),
+      row({ id: "ing-2", name: "Foie gras", packPrice: "30", packSize: "1", packUnit: "kg", amount: "0.2", amountUnit: "kg" }),
+      row({ id: "ing-3", name: "Truffle", packPrice: "100", packSize: "1", packUnit: "kg", amount: "20", amountUnit: "g" }),
+      row({ id: "ing-4", name: "Egg", packPrice: "3.60", packSize: "12", packUnit: "each", amount: "1", amountUnit: "each" }),
+      row({ id: "ing-5", name: "Stock", packPrice: "2", packSize: "1", packUnit: "l", amount: "250", amountUnit: "ml" })
+    ]
+  };
+  const calc = Core.calculateDish(dish);
+  assert.equal(calc.weightGrams, 720);
+  assert.equal(calc.countEach, 1);
+  assert.equal(calc.volumeMl, 250);
+  assert.equal(calc.quantityIncomplete, false);
+
+  const lb = Core.calculateDish({
+    servings: "1",
+    ingredients: [row({ packPrice: "4", packSize: "1", packUnit: "lb", amount: "1", amountUnit: "lb" })]
+  });
+  assert.ok(Math.abs(lb.weightGrams - 453.59237) < 0.000001);
+});
+
+test("totals weight without prices and flags missing amounts", () => {
+  const calc = Core.calculateDish({
+    servings: "1",
+    ingredients: [
+      row({ packPrice: "", amount: "200", amountUnit: "g" }),
+      row({ id: "ing-2", name: "Beef", packPrice: "12", packSize: "1", packUnit: "kg", amount: "", amountUnit: "g" })
+    ]
+  });
+  assert.equal(calc.weightGrams, 200);
+  assert.equal(calc.quantityIncomplete, true);
+});
+
+test("scales nested recipe weight and count by the servings used", () => {
+  const dishes = [
+    {
+      id: "mousse",
+      name: "Mousse",
+      servings: "4",
+      ingredients: [
+        row({ packPrice: "10", packSize: "1", packUnit: "kg", amount: "500", amountUnit: "g" }),
+        row({ id: "ing-foie", name: "Foie gras", packPrice: "30", packSize: "1", packUnit: "kg", amount: "200", amountUnit: "g" }),
+        row({ id: "ing-truffle", name: "Truffle", packPrice: "100", packSize: "1", packUnit: "kg", amount: "20", amountUnit: "g" }),
+        row({ id: "ing-egg", name: "Egg", packPrice: "3.60", packSize: "12", packUnit: "each", amount: "1", amountUnit: "each" })
+      ]
+    },
+    {
+      id: "chicken",
+      name: "Stuffed chicken",
+      servings: "1",
+      ingredients: [
+        row({ id: "ing-breast", name: "Chicken breast", packPrice: "6", packSize: "1", packUnit: "each", amount: "1", amountUnit: "each" }),
+        { id: "ing-mousse", type: "recipe", recipeId: "mousse", amount: "1.5" }
+      ]
+    }
+  ];
+  const lookup = (id) => dishes.find((dish) => dish.id === id) || null;
+  const mousse = Core.calculateDish(dishes[0], { lookupRecipe: lookup });
+  assert.equal(mousse.weightGrams, 720);
+  assert.equal(mousse.countEach, 1);
+
+  const chicken = Core.calculateDish(dishes[1], { lookupRecipe: lookup });
+  assert.equal(chicken.weightGrams, 270);
+  assert.ok(Math.abs(chicken.countEach - 1.375) < 0.000001);
+  assert.equal(chicken.quantityIncomplete, false);
+});
+
+test("ignores circular recipe rows when totalling weight", () => {
+  const dishes = [
+    {
+      id: "a",
+      name: "A",
+      servings: "1",
+      ingredients: [
+        row({ amount: "100", amountUnit: "g" }),
+        { id: "a-b", type: "recipe", recipeId: "b", amount: "1" }
+      ]
+    },
+    {
+      id: "b",
+      name: "B",
+      servings: "1",
+      ingredients: [
+        row({ id: "b-row", amount: "50", amountUnit: "g" }),
+        { id: "b-a", type: "recipe", recipeId: "a", amount: "1" }
+      ]
+    }
+  ];
+  const lookup = (id) => dishes.find((dish) => dish.id === id) || null;
+  const calc = Core.calculateDish(dishes[0], { lookupRecipe: lookup });
+  assert.equal(calc.cycle, true);
+  assert.equal(calc.weightGrams, 100);
+});
+
 test("blocks missing, incomplete, and circular recipe references", () => {
   const dishes = [
     { id: "a", name: "A", servings: "1", ingredients: [{ id: "a-b", type: "recipe", recipeId: "b", amount: "1" }] },

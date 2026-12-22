@@ -911,6 +911,13 @@ input[type="number"]::-webkit-outer-spin-button {
   color: #fff8ea;
 }
 
+.weight-note {
+  margin: 12px 0 0;
+  font-size: 11px;
+  line-height: 1.45;
+  color: #bdd0c7;
+}
+
 .summary-hint {
   min-height: 18px;
   margin: 14px 0 0;
@@ -1083,6 +1090,7 @@ input[type="number"]::-webkit-outer-spin-button {
   }
 
   .summary-details,
+  .weight-note,
   .summary-hint,
   .formula-note {
     grid-column: 2;
@@ -1093,12 +1101,16 @@ input[type="number"]::-webkit-outer-spin-button {
     margin-top: 0;
   }
 
-  .summary-hint {
+  .weight-note {
     grid-row: 5;
   }
 
-  .formula-note {
+  .summary-hint {
     grid-row: 6;
+  }
+
+  .formula-note {
+    grid-row: 7;
   }
 }
 

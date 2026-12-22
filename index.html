@@ -114,7 +114,7 @@
             </div>
           </div>
 
-          <p class="editor-footnote">Units convert automatically within weight (g/kg/lb), volume (ml/L) and count (each). Cups aren’t converted to grams because that depends on the ingredient. A recipe used as an ingredient is measured in its servings.</p>
+          <p class="editor-footnote">Units convert automatically within weight (g/kg/lb), volume (ml/L) and count (each). Cups aren’t converted to grams because that depends on the ingredient. A recipe used as an ingredient is measured in its servings. Total weight adds up weight ingredients only; each and ml/L items are listed separately.</p>
         </section>
 
         <aside class="summary" aria-label="Price summary">
@@ -148,8 +148,13 @@
                 <dt>Cost per serving</dt>
                 <dd id="costPerServing">$0.00</dd>
               </div>
+              <div>
+                <dt>Total weight</dt>
+                <dd id="totalWeight">—</dd>
+              </div>
             </dl>
 
+            <p id="weightNote" class="weight-note" hidden></p>
             <p id="summaryHint" class="summary-hint">Add ingredient costs to see your price.</p>
             <p class="formula-note">Price = cost per serving ÷ 0.33</p>
           </div>

@@ -44,6 +44,8 @@
     minimumPrice: document.getElementById("minimumPrice"),
     ingredientCost: document.getElementById("ingredientCost"),
     costPerServing: document.getElementById("costPerServing"),
+    totalWeight: document.getElementById("totalWeight"),
+    weightNote: document.getElementById("weightNote"),
     summaryHint: document.getElementById("summaryHint"),
     toast: document.getElementById("toast")
   };
@@ -230,6 +232,27 @@
       return (Math.round(percent * 10) / 10).toFixed(1).replace(/\.0$/, "") + "%";
     }
     return Math.round(percent) + "%";
+  }
+
+  function formatQuantity(value, unit, digits) {
+    return (
+      new Intl.NumberFormat(undefined, { maximumFractionDigits: digits }).format(value) +
+      " " +
+      unit
+    );
+  }
+
+  function formatWeight(grams) {
+    return formatQuantity(grams, "g", grams >= 100 ? 0 : grams >= 10 ? 1 : 2);
+  }
+
+  function formatVolume(ml) {
+    if (ml >= 1000) return formatQuantity(ml / 1000, "L", 2);
+    return formatQuantity(ml, "ml", ml >= 100 ? 0 : 1);
+  }
+
+  function formatCount(count) {
+    return formatQuantity(count, "each", 2);
   }
 
   function getCurrencySymbol() {
@@ -613,6 +636,22 @@
     els.costPerServing.textContent = formatMoney(calc.costPerServing);
     els.priceNote.textContent =
       "Rounded up to the nearest " + formatMoney(calc.roundingIncrement);
+
+    const hasQuantity = calc.weightGrams > 0 || calc.volumeMl > 0 || calc.countEach > 0;
+    els.totalWeight.textContent = hasQuantity ? formatWeight(calc.weightGrams) : "—";
+
+    const otherQuantities = [];
+    if (calc.volumeMl > 0) otherQuantities.push(formatVolume(calc.volumeMl));
+    if (calc.countEach > 0) otherQuantities.push(formatCount(calc.countEach));
+    let weightNote = "";
+    if (otherQuantities.length > 0) {
+      weightNote = "Not counted in weight: " + otherQuantities.join(", ") + ".";
+    }
+    if (calc.quantityIncomplete && hasQuantity) {
+      weightNote += (weightNote ? " " : "") + "Some amounts are missing.";
+    }
+    els.weightNote.textContent = weightNote;
+    els.weightNote.hidden = weightNote === "";
 
     let hint;
     if (!calc.servingsValid) {

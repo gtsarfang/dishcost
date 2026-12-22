@@ -212,6 +212,60 @@
     return Math.round(steps * increment * 1e6) / 1e6;
   }
 
+  function emptyQuantity() {
+    return { weight: 0, volume: 0, count: 0, incomplete: false };
+  }
+
+  function addQuantity(target, qty) {
+    target.weight += qty.weight;
+    target.volume += qty.volume;
+    target.count += qty.count;
+    if (qty.incomplete) target.incomplete = true;
+  }
+
+  // Weight/volume/count totals don't depend on pack prices, so amounts still count when a row is only half filled.
+  function ingredientQuantity(row, ctx) {
+    const qty = emptyQuantity();
+    if (!rowHasAnyInput(row)) return qty;
+
+    if (isRecipeRow(row)) {
+      const recipeId = typeof row.recipeId === "string" ? row.recipeId.trim() : "";
+      if (!recipeId) return qty;
+      const lookup = ctx && typeof ctx.lookupRecipe === "function" ? ctx.lookupRecipe : null;
+      const recipe = lookup ? lookup(recipeId) : null;
+      if (!recipe) return qty;
+      if (ctx.stack && ctx.stack.has(recipe.id)) return qty;
+
+      const amount = parseNumber(row.amount);
+      if (!Number.isFinite(amount) || amount < 0) {
+        qty.incomplete = true;
+        return qty;
+      }
+
+      const sub = calculateDishInternal(recipe, {}, ctx);
+      if (sub.cycle) return qty;
+      const factor = amount / sub.servings;
+      qty.weight = sub.weightGrams * factor;
+      qty.volume = sub.volumeMl * factor;
+      qty.count = sub.countEach * factor;
+      qty.incomplete = sub.quantityIncomplete;
+      return qty;
+    }
+
+    const amount = parseNumber(row.amount);
+    if (!Number.isFinite(amount) || amount < 0) {
+      qty.incomplete = true;
+      return qty;
+    }
+
+    const unitInfo = UNITS[unitFor(row.amountUnit, DEFAULT_AMOUNT_UNIT)];
+    const base = amount * unitInfo.factor;
+    if (unitInfo.family === "weight") qty.weight = base;
+    else if (unitInfo.family === "volume") qty.volume = base;
+    else qty.count = base;
+    return qty;
+  }
+
   function calculateDishInternal(dish, options, ctx) {
     const safeDish = dish && typeof dish === "object" ? dish : {};
     const increment =
@@ -229,6 +283,7 @@
     let incompleteCount = 0;
     let invalidCount = 0;
     let cycle = false;
+    const quantities = emptyQuantity();
 
     for (const row of rows) {
       const result = ingredientCost(row, ctx);
@@ -241,6 +296,7 @@
       } else if (result.incomplete) {
         incompleteCount += 1;
       }
+      addQuantity(quantities, ingredientQuantity(row, ctx));
     }
 
     const rawServings = parseNumber(safeDish.servings);
@@ -261,6 +317,10 @@
       exactPrice,
       roundedPrice,
       roundingIncrement: increment,
+      weightGrams: quantities.weight,
+      volumeMl: quantities.volume,
+      countEach: quantities.count,
+      quantityIncomplete: quantities.incomplete,
       cycle
     };
 
