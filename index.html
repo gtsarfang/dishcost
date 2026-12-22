@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>DishCost — Recipe costing</title>
+  <meta name="description" content="Work out the cost of a dish and the menu price to charge at 33% food cost.">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="theme-color" content="#173F35">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar" aria-label="Saved dishes and settings">
+      <div class="brand">
+        <img class="brand-mark" src="icons/icon-192.png" alt="" width="44" height="44">
+        <div>
+          <h1>DishCost</h1>
+          <p>Menu pricing, made simple.</p>
+        </div>
+      </div>
+
+      <button id="newDishBtn" class="btn btn-primary btn-new" type="button">
+        <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+        New dish
+      </button>
+
+      <div class="sidebar-section">
+        <div class="section-heading">
+          <span>Saved dishes</span>
+          <span id="dishCount" class="count-badge" aria-label="Saved dish count">0</span>
+        </div>
+        <div id="savedList" class="saved-list"></div>
+      </div>
+
+      <div class="sidebar-footer">
+        <div class="setting-row">
+          <label for="currencySelect">Currency</label>
+          <select id="currencySelect" class="select select-dark" aria-label="Currency"></select>
+        </div>
+        <div class="sidebar-actions">
+          <button id="exportBtn" class="btn btn-ghost" type="button">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m0 0 4-4m-4 4-4-4M4 19h16"/></svg>
+            Export
+          </button>
+          <button id="importBtn" class="btn btn-ghost" type="button">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V3m0 0 4 4m-4-4L8 7M4 19h16"/></svg>
+            Import
+          </button>
+          <input id="importFile" type="file" accept=".json,application/json" hidden>
+        </div>
+        <button id="installBtn" class="btn btn-install" type="button">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4M12 7v5m0 0 2-2m-2 2-2-2"/></svg>
+          Install app
+        </button>
+        <p class="sidebar-note">Recipes stay on this computer. Export to back them up or share them.</p>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <div class="dish-heading">
+          <label class="eyebrow" for="dishName">Dish name</label>
+          <input id="dishName" class="dish-name-input" type="text" placeholder="Untitled dish" autocomplete="off" maxlength="120">
+        </div>
+        <div class="topbar-actions">
+          <span id="saveStatus" class="save-status" role="status"><span class="save-dot" aria-hidden="true"></span>Saved</span>
+          <button id="duplicateBtn" class="btn btn-quiet" type="button">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>
+            Duplicate
+          </button>
+          <button id="deleteBtn" class="btn btn-quiet btn-danger" type="button">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5"/></svg>
+            Delete
+          </button>
+        </div>
+      </header>
+
+      <div class="workspace">
+        <section class="editor" aria-labelledby="ingredientsTitle">
+          <div class="editor-top">
+            <div>
+              <h2 id="ingredientsTitle">Ingredients</h2>
+              <p class="muted">Enter what you paid for the pack and how much the dish uses.</p>
+            </div>
+            <div class="servings-field">
+              <label for="servings">Servings</label>
+              <input id="servings" type="number" min="1" step="1" inputmode="numeric" value="1">
+            </div>
+          </div>
+
+          <div class="ingredients-card">
+            <div class="ingredient-head" aria-hidden="true">
+              <span>Ingredient</span>
+              <span>Pack price</span>
+              <span>Pack size</span>
+              <span>Amount used</span>
+              <span class="head-cost">Cost</span>
+              <span></span>
+            </div>
+            <div id="ingredientRows" class="ingredient-rows"></div>
+            <button id="addIngredientBtn" class="btn btn-add" type="button">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+              Add ingredient
+            </button>
+          </div>
+
+          <p class="editor-footnote">Units convert automatically within weight (g/kg), volume (ml/L) and count (each). Cups aren’t converted to grams because that depends on the ingredient.</p>
+        </section>
+
+        <aside class="summary" aria-label="Price summary">
+          <div class="summary-card">
+            <div class="summary-top">
+              <span class="summary-kicker">Suggested menu price</span>
+              <span class="per-serving-chip">per serving</span>
+            </div>
+            <div id="suggestedPrice" class="suggested-price">$0.00</div>
+            <p id="priceNote" class="price-note">Rounded up to nearest $0.50</p>
+
+            <div class="cost-bar" aria-hidden="true">
+              <span class="cost-bar-food"></span>
+              <span class="cost-bar-other"></span>
+            </div>
+            <div class="cost-bar-labels" aria-hidden="true">
+              <span>Food 33%</span>
+              <span>Other 67%</span>
+            </div>
+
+            <dl class="summary-details">
+              <div>
+                <dt>Minimum at 33%</dt>
+                <dd id="minimumPrice">$0.00</dd>
+              </div>
+              <div>
+                <dt>Ingredient cost</dt>
+                <dd id="ingredientCost">$0.00</dd>
+              </div>
+              <div>
+                <dt>Cost per serving</dt>
+                <dd id="costPerServing">$0.00</dd>
+              </div>
+            </dl>
+
+            <p id="summaryHint" class="summary-hint">Add ingredient costs to see your price.</p>
+            <p class="formula-note">Price = cost per serving ÷ 0.33</p>
+          </div>
+        </aside>
+      </div>
+    </main>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script src="core.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
