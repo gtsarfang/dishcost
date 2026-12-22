@@ -204,6 +204,15 @@
     return getMoneyInfo().formatter.format(Number.isFinite(amount) ? amount : 0);
   }
 
+  function formatShare(percent) {
+    if (!Number.isFinite(percent) || percent <= 0) return "0%";
+    if (percent < 0.1) return "<0.1%";
+    if (percent < 10) {
+      return (Math.round(percent * 10) / 10).toFixed(1).replace(/\.0$/, "") + "%";
+    }
+    return Math.round(percent) + "%";
+  }
+
   function getCurrencySymbol() {
     try {
       const parts = new Intl.NumberFormat(undefined, {
@@ -391,11 +400,17 @@
     costField.className = "field field-cost";
     const costLabel = document.createElement("span");
     costLabel.className = "field-label";
-    costLabel.textContent = "Cost";
+    costLabel.textContent = "Cost / share";
+    const costStack = document.createElement("div");
+    costStack.className = "cost-stack";
     const costOutput = document.createElement("output");
     costOutput.className = "row-cost is-empty";
     costOutput.textContent = "—";
-    costField.append(costLabel, costOutput);
+    const shareOutput = document.createElement("span");
+    shareOutput.className = "row-share is-empty";
+    shareOutput.textContent = "—";
+    costStack.append(costOutput, shareOutput);
+    costField.append(costLabel, costStack);
 
     const removeButton = document.createElement("button");
     removeButton.type = "button";
@@ -486,6 +501,7 @@
     const active = getActive();
     if (!active) return;
     const increment = getRoundingIncrement();
+    const calc = Core.calculateDish(active, { roundingIncrement: increment });
 
     active.ingredients.forEach((ingredient) => {
       const row = els.ingredientRows.querySelector(
@@ -495,6 +511,7 @@
 
       const result = Core.ingredientCost(ingredient);
       const costOutput = row.querySelector(".row-cost");
+      const shareOutput = row.querySelector(".row-share");
       const error = row.querySelector(".row-error");
       const removeButton = row.querySelector(".row-remove");
 
@@ -504,6 +521,15 @@
       } else {
         costOutput.textContent = "—";
         costOutput.classList.add("is-empty");
+      }
+
+      const share = result.valid ? Core.percentageOf(result.cost, calc.totalCost) : null;
+      if (share === null) {
+        shareOutput.textContent = "—";
+        shareOutput.classList.add("is-empty");
+      } else {
+        shareOutput.textContent = formatShare(share) + " of total";
+        shareOutput.classList.remove("is-empty");
       }
 
       if (result.error) {
@@ -524,7 +550,7 @@
       }
     });
 
-    updateSummary(Core.calculateDish(active, { roundingIncrement: increment }));
+    updateSummary(calc);
     renderSidebar();
   }
 

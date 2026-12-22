@@ -106,6 +106,14 @@ test("falls back to one serving when servings is missing or not positive", () =>
   assert.equal(calc.roundedPrice, 10);
 });
 
+test("calculates each ingredient's percentage of the dish total", () => {
+  assert.equal(Core.percentageOf(3, 4), 75);
+  assert.equal(Core.percentageOf(0, 4), 0);
+  assert.equal(Core.percentageOf(1, 0), null);
+  assert.equal(Core.percentageOf(-1, 4), null);
+  assert.equal(Core.percentageOf(Number.NaN, 4), null);
+});
+
 test("rounds up to the chosen increment and handles exact boundaries", () => {
   assert.equal(Core.roundUpTo(10, 0.5), 10);
   assert.equal(Core.roundUpTo(9.999999999999998, 0.5), 10);

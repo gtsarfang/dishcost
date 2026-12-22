@@ -13,6 +13,7 @@ A small installable web app for pricing dishes at **33% food cost**.
   - Cost per serving
   - Minimum menu price at 33% food cost (`cost per serving ÷ 0.33`)
   - Suggested menu price, rounded up to the nearest 0.50 (or nearest 1 for zero-decimal currencies)
+- Each ingredient row shows its cost and its percentage of the dish's total ingredient cost.
 - Dishes save automatically in the browser on that computer.
 - Export creates one JSON backup file. Import merges dishes from a backup file.
 - Install it as a desktop app from Edge or Chrome: open the live link, then use the install icon in the address bar or the **Install app** button.

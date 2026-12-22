@@ -105,6 +105,13 @@
     return { valid: true, empty: false, incomplete: false, invalid: false, cost, error: "" };
   }
 
+  function percentageOf(part, whole) {
+    if (!Number.isFinite(part) || !Number.isFinite(whole) || part < 0 || whole <= 0) {
+      return null;
+    }
+    return (part / whole) * 100;
+  }
+
   function roundUpTo(value, increment) {
     if (!Number.isFinite(value) || value <= 0) return 0;
     if (!Number.isFinite(increment) || increment <= 0) return value;
@@ -232,6 +239,7 @@
     parseNumber,
     rowHasAnyInput,
     ingredientCost,
+    percentageOf,
     roundUpTo,
     calculateDish,
     isEmptyDish,
