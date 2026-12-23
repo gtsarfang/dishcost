@@ -27,10 +27,32 @@
     newItemLabel: document.getElementById("newItemLabel"),
     tabDishes: document.getElementById("tabDishes"),
     tabRecipes: document.getElementById("tabRecipes"),
+    tabItems: document.getElementById("tabItems"),
     recipeCount: document.getElementById("recipeCount"),
+    itemCount: document.getElementById("itemCount"),
     listHeading: document.getElementById("listHeading"),
     savedList: document.getElementById("savedList"),
+    masterItemList: document.getElementById("masterItemList"),
     dishCount: document.getElementById("dishCount"),
+    dishTopbar: document.getElementById("dishTopbar"),
+    dishWorkspace: document.getElementById("dishWorkspace"),
+    itemTopbar: document.getElementById("itemTopbar"),
+    itemWorkspace: document.getElementById("itemWorkspace"),
+    itemName: document.getElementById("itemName"),
+    itemSaveStatus: document.getElementById("itemSaveStatus"),
+    deleteItemBtn: document.getElementById("deleteItemBtn"),
+    itemCurrencySymbol: document.getElementById("itemCurrencySymbol"),
+    itemPackPrice: document.getElementById("itemPackPrice"),
+    itemPackSize: document.getElementById("itemPackSize"),
+    itemPackUnit: document.getElementById("itemPackUnit"),
+    itemEachLabel: document.getElementById("itemEachLabel"),
+    itemGramsPerEach: document.getElementById("itemGramsPerEach"),
+    itemDensityUnit: document.getElementById("itemDensityUnit"),
+    itemDensityGrams: document.getElementById("itemDensityGrams"),
+    itemPackCost: document.getElementById("itemPackCost"),
+    itemPackCostUnit: document.getElementById("itemPackCostUnit"),
+    itemRates: document.getElementById("itemRates"),
+    itemHint: document.getElementById("itemHint"),
     foodCostPct: document.getElementById("foodCostPct"),
     currencySelect: document.getElementById("currencySelect"),
     exportBtn: document.getElementById("exportBtn"),
@@ -70,7 +92,7 @@
 
   let deferredInstallPrompt = null;
   let toastTimer = null;
-  let moneyCache = { currency: null, formatter: null, digits: 2 };
+  let moneyCache = { currency: null, formatter: null, fineFormatter: null, digits: 2 };
   let lastValidFoodCostPct = String(Core.DEFAULT_FOOD_COST_PCT);
 
   function makeId(prefix) {
@@ -102,6 +124,7 @@
         type: "item",
         name: "",
         recipeId: "",
+        masterId: "",
         packPrice: "",
         packSize: "",
         packUnit: Core.DEFAULT_PACK_UNIT,
@@ -131,11 +154,34 @@
     );
   }
 
+  function createItem(overrides) {
+    const now = nowIso();
+    return Object.assign(
+      {
+        id: makeId("item"),
+        name: "",
+        packPrice: "",
+        packSize: "",
+        packUnit: Core.DEFAULT_PACK_UNIT,
+        eachLabel: "",
+        gramsPerEach: "",
+        densityUnit: Core.DEFAULT_DENSITY_UNIT,
+        densityGrams: "",
+        createdAt: now,
+        updatedAt: now
+      },
+      overrides || {}
+    );
+  }
+
   function freshState() {
     const dish = createDish();
     return {
       dishes: [dish],
+      items: [],
       activeId: dish.id,
+      activeItemId: null,
+      tab: "dishes",
       currency: guessCurrency(),
       foodCostPct: String(Core.DEFAULT_FOOD_COST_PCT)
     };
@@ -151,7 +197,9 @@
     if (!raw || typeof raw !== "object" || !Array.isArray(raw.dishes)) return freshState();
 
     const normalized = Core.normalizeBackup(raw, makeId);
-    if (!normalized || normalized.dishes.length === 0) return freshState();
+    if (!normalized || (normalized.dishes.length === 0 && normalized.items.length === 0)) {
+      return freshState();
+    }
 
     const currency =
       normalized.currency && CURRENCIES.indexOf(normalized.currency) !== -1
@@ -159,12 +207,33 @@
         : guessCurrency();
     const activeId = normalized.dishes.some((dish) => dish.id === raw.activeId)
       ? raw.activeId
-      : normalized.dishes[0].id;
+      : normalized.dishes.length
+        ? normalized.dishes[0].id
+        : null;
+    const activeItemId = normalized.items.some((item) => item.id === raw.activeItemId)
+      ? raw.activeItemId
+      : normalized.items.length
+        ? normalized.items[0].id
+        : null;
+    let tab = raw.tab === "dishes" || raw.tab === "recipes" || raw.tab === "items" ? raw.tab : null;
+    if (!tab) {
+      // Saves from before the master list followed the active dish's kind.
+      const active = normalized.dishes.find((dish) => dish.id === activeId);
+      tab = active && active.kind === "recipe" ? "recipes" : "dishes";
+    }
     const foodCostPct = String(
       normalized.foodCostPct == null ? Core.DEFAULT_FOOD_COST_PCT : normalized.foodCostPct
     );
 
-    return { dishes: normalized.dishes, activeId, currency, foodCostPct };
+    return {
+      dishes: normalized.dishes,
+      items: normalized.items,
+      activeId,
+      activeItemId,
+      tab,
+      currency,
+      foodCostPct
+    };
   }
 
   let state = loadState();
@@ -173,16 +242,20 @@
     return state.dishes.find((dish) => dish.id === state.activeId) || null;
   }
 
+  function getActiveItem() {
+    return state.items.find((item) => item.id === state.activeItemId) || null;
+  }
+
   function lookupRecipe(id) {
     return state.dishes.find((dish) => dish.id === id) || null;
   }
 
-  function dishKind(dish) {
-    return dish && dish.kind === "recipe" ? "recipe" : "dish";
+  function lookupItem(id) {
+    return state.items.find((item) => item.id === id) || null;
   }
 
-  function activeKind() {
-    return dishKind(getActive());
+  function dishKind(dish) {
+    return dish && dish.kind === "recipe" ? "recipe" : "dish";
   }
 
   function getFoodCostPct() {
@@ -198,16 +271,37 @@
     return dish && dish.name.trim() ? dish.name.trim() : "Untitled dish";
   }
 
+  function itemName(item) {
+    return item && item.name.trim() ? item.name.trim() : "Untitled item";
+  }
+
+  function unitLabelForKey(unit, eachLabel) {
+    if (unit === "each") return eachLabel || "each";
+    return Core.UNITS[unit] ? Core.UNITS[unit].label : String(unit || "");
+  }
+
   function ingredientLabel(ingredient) {
     if (ingredient && ingredient.type === "recipe") {
       const recipe = lookupRecipe(ingredient.recipeId);
       return recipe ? "recipe " + recipeName(recipe) : "recipe";
+    }
+    if (ingredient && Core.isMasterRow(ingredient)) {
+      const item = lookupItem(ingredient.masterId);
+      return item ? itemName(item) : "ingredient";
     }
     return ingredient && ingredient.name.trim() ? ingredient.name.trim() : "ingredient";
   }
 
   function sortedDishes() {
     return state.dishes.slice().sort((a, b) => {
+      const updated = String(b.updatedAt || "").localeCompare(String(a.updatedAt || ""));
+      if (updated !== 0) return updated;
+      return String(b.createdAt || "").localeCompare(String(a.createdAt || ""));
+    });
+  }
+
+  function sortedItems() {
+    return state.items.slice().sort((a, b) => {
       const updated = String(b.updatedAt || "").localeCompare(String(a.updatedAt || ""));
       if (updated !== 0) return updated;
       return String(b.createdAt || "").localeCompare(String(a.createdAt || ""));
@@ -232,6 +326,40 @@
     }
   }
 
+  function cleanupEmptyItems(keepId) {
+    const keep = keepId === undefined ? state.activeItemId : keepId;
+    state.items = state.items.filter((item) => item.id === keep || !Core.isEmptyMasterItem(item));
+    if (!state.items.some((item) => item.id === state.activeItemId)) {
+      const next = sortedItems()[0] || null;
+      state.activeItemId = next ? next.id : null;
+    }
+  }
+
+  function ensureActiveForTab() {
+    if (state.tab === "items") {
+      if (!getActiveItem()) {
+        let next = sortedItems()[0] || null;
+        if (!next) {
+          next = createItem();
+          state.items.push(next);
+        }
+        state.activeItemId = next.id;
+      }
+      return;
+    }
+    const kind = state.tab === "recipes" ? "recipe" : "dish";
+    const active = getActive();
+    if (!active || dishKind(active) !== kind) {
+      let next = sortedDishes().find((dish) => dishKind(dish) === kind) || null;
+      if (!next) {
+        next = createDish({ kind });
+        state.dishes.push(next);
+      }
+      state.activeId = next.id;
+    }
+    ensureActiveHasRow();
+  }
+
   function persist() {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
@@ -242,14 +370,17 @@
   }
 
   function setSaveStatus(ok) {
-    els.saveStatus.classList.toggle("is-error", !ok);
-    els.saveStatus.innerHTML =
-      '<span class="save-dot" aria-hidden="true"></span>' + (ok ? "Saved" : "Couldn’t save");
+    [els.saveStatus, els.itemSaveStatus].forEach((statusEl) => {
+      statusEl.classList.toggle("is-error", !ok);
+      statusEl.innerHTML =
+        '<span class="save-dot" aria-hidden="true"></span>' + (ok ? "Saved" : "Couldn’t save");
+    });
   }
 
   function getMoneyInfo() {
     if (moneyCache.currency !== state.currency) {
       let formatter;
+      let fineFormatter;
       let digits = 2;
       try {
         formatter = new Intl.NumberFormat(undefined, {
@@ -257,20 +388,44 @@
           currency: state.currency
         });
         digits = formatter.resolvedOptions().maximumFractionDigits;
+        fineFormatter = new Intl.NumberFormat(undefined, {
+          style: "currency",
+          currency: state.currency,
+          minimumFractionDigits: 2,
+          maximumFractionDigits: 4
+        });
       } catch (error) {
         formatter = new Intl.NumberFormat(undefined, {
           style: "currency",
           currency: "USD"
         });
+        fineFormatter = new Intl.NumberFormat(undefined, {
+          style: "currency",
+          currency: "USD",
+          minimumFractionDigits: 2,
+          maximumFractionDigits: 4
+        });
         digits = 2;
       }
-      moneyCache = { currency: state.currency, formatter, digits };
+      moneyCache = { currency: state.currency, formatter, fineFormatter, digits };
     }
     return moneyCache;
   }
 
   function formatMoney(amount) {
     return getMoneyInfo().formatter.format(Number.isFinite(amount) ? amount : 0);
+  }
+
+  // Small unit costs (per gram, per ml) are often under a cent, so they keep up to four decimals.
+  function formatFineMoney(amount) {
+    if (!Number.isFinite(amount)) return "—";
+    return getMoneyInfo().fineFormatter.format(amount);
+  }
+
+  // Prices shown per pack unit (per bunch, per gal) use normal money formatting unless they are under a cent.
+  function formatUnitRate(amount) {
+    if (!Number.isFinite(amount)) return "—";
+    return amount >= 0.01 ? formatMoney(amount) : formatFineMoney(amount);
   }
 
   function formatShare(percent) {
@@ -329,13 +484,14 @@
     return Core.calculateDish(getActive(), {
       roundingIncrement: getRoundingIncrement(),
       foodCostPct: getFoodCostPct(),
-      lookupRecipe
+      lookupRecipe,
+      lookupItem
     });
   }
 
   function updateDocumentTitle() {
-    const active = getActive();
-    const name = active ? active.name.trim() : "";
+    const source = state.tab === "items" ? getActiveItem() : getActive();
+    const name = source ? String(source.name || "").trim() : "";
     document.title = name ? name + " — DishCost" : "DishCost — Recipe costing";
   }
 
@@ -357,8 +513,10 @@
     });
   }
 
-  function fillUnitSelect(select, value) {
+  function fillUnitSelect(select, value, options) {
+    const families = options && options.families ? options.families : null;
     Core.UNIT_FAMILIES.forEach((family) => {
+      if (families && families.indexOf(family.id) === -1) return;
       const group = document.createElement("optgroup");
       group.label = family.label;
       Object.keys(Core.UNITS).forEach((unit) => {
@@ -378,39 +536,102 @@
     fillUnitSelect(els.servingSizeUnit);
   }
 
+  function populateItemUnits() {
+    els.itemPackUnit.replaceChildren();
+    fillUnitSelect(els.itemPackUnit, Core.DEFAULT_PACK_UNIT);
+    els.itemDensityUnit.replaceChildren();
+    fillUnitSelect(els.itemDensityUnit, Core.DEFAULT_DENSITY_UNIT, { families: ["volume"] });
+  }
+
+  function refreshMasterDatalist() {
+    const fragment = document.createDocumentFragment();
+    state.items
+      .filter((item) => !Core.isEmptyMasterItem(item) && item.name.trim())
+      .forEach((item) => {
+        const option = document.createElement("option");
+        option.value = item.name.trim();
+        fragment.appendChild(option);
+      });
+    els.masterItemList.replaceChildren(fragment);
+  }
+
   function renderSidebar() {
-    const kind = activeKind();
+    const tab = state.tab;
     const all = sortedDishes().filter((dish) => !Core.isEmptyDish(dish));
+    const items = sortedItems().filter((item) => !Core.isEmptyMasterItem(item));
     els.dishCount.textContent = String(all.filter((dish) => dishKind(dish) === "dish").length);
     els.recipeCount.textContent = String(all.filter((dish) => dishKind(dish) === "recipe").length);
+    els.itemCount.textContent = String(items.length);
 
     [
-      { kind: "dish", tab: els.tabDishes },
-      { kind: "recipe", tab: els.tabRecipes }
-    ].forEach((item) => {
-      const selected = item.kind === kind;
-      item.tab.setAttribute("aria-selected", selected ? "true" : "false");
-      item.tab.tabIndex = selected ? 0 : -1;
+      { tab: "dishes", el: els.tabDishes },
+      { tab: "recipes", el: els.tabRecipes },
+      { tab: "items", el: els.tabItems }
+    ].forEach((entry) => {
+      const selected = entry.tab === tab;
+      entry.el.setAttribute("aria-selected", selected ? "true" : "false");
+      entry.el.tabIndex = selected ? 0 : -1;
     });
-    els.savedList.setAttribute("aria-labelledby", kind === "recipe" ? "tabRecipes" : "tabDishes");
-    els.newItemLabel.textContent = kind === "recipe" ? "New recipe" : "New dish";
-    els.listHeading.textContent = kind === "recipe" ? "Saved recipes" : "Saved final dishes";
+    els.savedList.setAttribute(
+      "aria-labelledby",
+      tab === "items" ? "tabItems" : tab === "recipes" ? "tabRecipes" : "tabDishes"
+    );
+    els.newItemLabel.textContent =
+      tab === "items" ? "New item" : tab === "recipes" ? "New recipe" : "New dish";
+    els.listHeading.textContent =
+      tab === "items"
+        ? "Master ingredients"
+        : tab === "recipes"
+          ? "Saved recipes"
+          : "Saved final dishes";
 
-    const dishes = all.filter((dish) => dishKind(dish) === kind);
+    const list =
+      tab === "items"
+        ? items
+        : all.filter((dish) => dishKind(dish) === (tab === "recipes" ? "recipe" : "dish"));
     els.savedList.replaceChildren();
 
-    if (dishes.length === 0) {
+    if (list.length === 0) {
       const empty = document.createElement("p");
       empty.className = "saved-empty";
       empty.textContent =
-        kind === "recipe"
-          ? "No saved recipes yet. Recipes are components you can use inside other recipes or final dishes."
-          : "No saved final dishes yet. Start typing and your dish appears here.";
+        tab === "items"
+          ? "No master ingredients yet. Add what you buy and what one piece or cup weighs, then pick it in any recipe."
+          : tab === "recipes"
+            ? "No saved recipes yet. Recipes are components you can use inside other recipes or final dishes."
+            : "No saved final dishes yet. Start typing and your dish appears here.";
       els.savedList.appendChild(empty);
+    } else if (tab === "items") {
+      items.forEach((item) => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "dish-item" + (item.id === state.activeItemId ? " is-active" : "");
+        button.dataset.itemId = item.id;
+
+        const name = document.createElement("span");
+        name.className = "dish-item-name";
+        name.textContent = itemName(item);
+
+        const price = document.createElement("span");
+        price.className = "dish-item-price";
+        const costs = Core.masterItemCosts(item);
+        if (costs.valid) {
+          price.textContent =
+            formatUnitRate(costs.packCost) +
+            " / " +
+            unitLabelForKey(costs.packUnit, costs.eachLabel);
+        } else {
+          price.textContent = "Draft";
+          price.classList.add("is-draft");
+        }
+
+        button.append(name, price);
+        els.savedList.appendChild(button);
+      });
     } else {
       const increment = getRoundingIncrement();
       const foodCostPct = getFoodCostPct();
-      dishes.forEach((dish) => {
+      list.forEach((dish) => {
         const button = document.createElement("button");
         button.type = "button";
         button.className = "dish-item" + (dish.id === state.activeId ? " is-active" : "");
@@ -425,7 +646,8 @@
         const calc = Core.calculateDish(dish, {
           roundingIncrement: increment,
           foodCostPct,
-          lookupRecipe
+          lookupRecipe,
+          lookupItem
         });
         if (calc.validCount > 0) {
           price.textContent = formatMoney(calc.roundedPrice);
@@ -439,6 +661,7 @@
       });
     }
 
+    refreshMasterDatalist();
     els.currencySelect.value = state.currency;
   }
 
@@ -592,8 +815,176 @@
     return row;
   }
 
+  function makeLinkedUnitSelect(value, item) {
+    const select = document.createElement("select");
+    select.className = "select";
+    select.dataset.field = "amountUnit";
+    select.setAttribute("aria-label", "Amount unit");
+    const costs = Core.masterItemCosts(item);
+    const supported = Core.supportedAmountUnits(item);
+    if (value && supported.indexOf(value) === -1) supported.push(value);
+    const ordered = Object.keys(Core.UNITS).filter((unit) => supported.indexOf(unit) !== -1);
+    Core.UNIT_FAMILIES.forEach((family) => {
+      const units = ordered.filter((unit) => Core.UNITS[unit].family === family.id);
+      if (units.length === 0) return;
+      const group = document.createElement("optgroup");
+      group.label = family.label;
+      units.forEach((unit) => {
+        const option = document.createElement("option");
+        option.value = unit;
+        option.textContent = unitLabelForKey(unit, costs.eachLabel);
+        group.appendChild(option);
+      });
+      select.appendChild(group);
+    });
+    select.value = value;
+    return select;
+  }
+
+  function makeRowCostField() {
+    const costField = document.createElement("div");
+    costField.className = "field field-cost";
+    const costLabel = document.createElement("span");
+    costLabel.className = "field-label";
+    costLabel.textContent = "Cost / share";
+    const costStack = document.createElement("div");
+    costStack.className = "cost-stack";
+    const costOutput = document.createElement("output");
+    costOutput.className = "row-cost is-empty";
+    costOutput.textContent = "—";
+    const shareOutput = document.createElement("span");
+    shareOutput.className = "row-share is-empty";
+    shareOutput.textContent = "—";
+    costStack.append(costOutput, shareOutput);
+    costField.append(costLabel, costStack);
+    return costField;
+  }
+
+  function buildMasterItemRow(ingredient) {
+    const row = document.createElement("div");
+    row.className = "ingredient-row is-master";
+    row.dataset.id = ingredient.id;
+
+    const selectId = "ing-" + ingredient.id + "-item";
+    const amountId = "ing-" + ingredient.id + "-amount";
+    const item = lookupItem(ingredient.masterId);
+    const costs = item ? Core.masterItemCosts(item) : null;
+    const eachLabel = costs ? costs.eachLabel : "";
+
+    const itemSelect = document.createElement("select");
+    itemSelect.className = "input recipe-select";
+    itemSelect.id = selectId;
+    itemSelect.dataset.field = "masterId";
+    itemSelect.setAttribute("aria-label", "Master ingredient");
+
+    const manual = document.createElement("option");
+    manual.value = "";
+    manual.textContent = "One-off price…";
+    itemSelect.appendChild(manual);
+
+    let foundCurrent = false;
+    state.items
+      .filter((entry) => !Core.isEmptyMasterItem(entry))
+      .sort((a, b) => itemName(a).localeCompare(itemName(b), undefined, { sensitivity: "base" }))
+      .forEach((entry) => {
+        const option = document.createElement("option");
+        option.value = entry.id;
+        option.textContent = itemName(entry);
+        if (entry.id === ingredient.masterId) foundCurrent = true;
+        itemSelect.appendChild(option);
+      });
+    if (!foundCurrent && ingredient.masterId) {
+      const missing = document.createElement("option");
+      missing.value = ingredient.masterId;
+      missing.textContent = "Missing item";
+      itemSelect.appendChild(missing);
+    }
+    itemSelect.value = ingredient.masterId || "";
+    if (itemSelect.selectedIndex >= 0) {
+      itemSelect.title = itemSelect.options[itemSelect.selectedIndex].textContent;
+    }
+
+    const priceCell = document.createElement("div");
+    priceCell.className = "field field-price";
+    const priceLabel = document.createElement("span");
+    priceLabel.className = "field-label";
+    priceLabel.textContent = "Pack";
+    const priceText = document.createElement("span");
+    priceText.className = "static-value";
+    priceText.textContent =
+      costs && costs.valid
+        ? formatUnitRate(costs.packCost) + " / " + unitLabelForKey(costs.packUnit, costs.eachLabel)
+        : "—";
+    priceCell.append(priceLabel, priceText);
+
+    const convertCell = document.createElement("div");
+    convertCell.className = "field field-size";
+    const convertLabel = document.createElement("span");
+    convertLabel.className = "field-label";
+    convertLabel.textContent = "Converts";
+    const convertText = document.createElement("span");
+    convertText.className = "static-value";
+    const conversions = [];
+    if (costs) {
+      if (costs.gramsPerEach != null) {
+        conversions.push(
+          "1 " + (costs.eachLabel || "each") + " = " + formatQuantity(costs.gramsPerEach, "g", 2)
+        );
+      }
+      if (costs.gramsPerMl != null) {
+        conversions.push(
+          "1 " + Core.UNITS[costs.densityUnit].label + " = " + formatQuantity(costs.densityGrams, "g", 2)
+        );
+      }
+    }
+    convertText.textContent = conversions.length ? conversions.join(" · ") : "—";
+    convertCell.append(convertLabel, convertText);
+
+    const amountInput = document.createElement("input");
+    amountInput.className = "input";
+    amountInput.id = amountId;
+    amountInput.type = "number";
+    amountInput.dataset.field = "amount";
+    amountInput.min = "0";
+    amountInput.step = "any";
+    amountInput.inputMode = "decimal";
+    amountInput.placeholder = costs && costs.valid ? "e.g. 200" : "e.g. 1";
+    amountInput.value = ingredient.amount;
+
+    const amountUnit = item
+      ? makeLinkedUnitSelect(ingredient.amountUnit, item)
+      : makeUnitSelect("amountUnit", ingredient.amountUnit, "Amount unit");
+    const amountGroup = document.createElement("div");
+    amountGroup.className = "input-group";
+    amountGroup.append(amountInput, amountUnit);
+
+    const removeButton = document.createElement("button");
+    removeButton.type = "button";
+    removeButton.className = "row-remove";
+    removeButton.setAttribute("aria-label", "Remove " + ingredientLabel(ingredient));
+    removeButton.title = "Remove ingredient";
+    removeButton.innerHTML = TRASH_ICON;
+
+    const error = document.createElement("p");
+    error.className = "row-error";
+    error.hidden = true;
+
+    row.append(
+      makeField("field-name", "Master ingredient", selectId, itemSelect),
+      priceCell,
+      convertCell,
+      makeField("field-amount", "Amount used", amountId, amountGroup),
+      makeRowCostField(),
+      removeButton,
+      error
+    );
+
+    return row;
+  }
+
   function buildIngredientRow(ingredient, symbol) {
     if (ingredient.type === "recipe") return buildRecipeRow(ingredient);
+    if (Core.isMasterRow(ingredient)) return buildMasterItemRow(ingredient);
 
     const row = document.createElement("div");
     row.className = "ingredient-row";
@@ -612,6 +1003,7 @@
     nameInput.placeholder = "e.g. Flour";
     nameInput.autocomplete = "off";
     nameInput.maxLength = 160;
+    nameInput.setAttribute("list", "masterItemList");
     nameInput.value = ingredient.name;
 
     const priceInput = document.createElement("input");
@@ -761,8 +1153,8 @@
     els.servingWeight.textContent = hasQuantity ? formatWeight(calc.weightPerServingGrams) : "—";
 
     const otherQuantities = [];
-    if (calc.volumeMl > 0) otherQuantities.push(formatVolume(calc.volumeMl));
-    if (calc.countEach > 0) otherQuantities.push(formatCount(calc.countEach));
+    if (calc.unweighedVolumeMl > 0) otherQuantities.push(formatVolume(calc.unweighedVolumeMl));
+    if (calc.unweighedCountEach > 0) otherQuantities.push(formatCount(calc.unweighedCountEach));
     let weightNote = "";
     if (otherQuantities.length > 0) {
       weightNote = "Not counted in weight: " + otherQuantities.join(", ") + ".";
@@ -829,7 +1221,8 @@
     const calc = Core.calculateDish(active, {
       roundingIncrement: increment,
       foodCostPct: getFoodCostPct(),
-      lookupRecipe
+      lookupRecipe,
+      lookupItem
     });
     updateServingsUI(calc);
 
@@ -839,7 +1232,7 @@
       );
       if (!row) return;
 
-      const result = Core.ingredientCost(ingredient, { lookupRecipe });
+      const result = Core.ingredientCost(ingredient, { lookupRecipe, lookupItem });
       const costOutput = row.querySelector(".row-cost");
       const shareOutput = row.querySelector(".row-share");
       const rateOutput = row.querySelector(".recipe-rate");
@@ -913,8 +1306,95 @@
     updateDocumentTitle();
   }
 
+  function refreshItemUnitLabels(item) {
+    const label = item && item.eachLabel.trim() ? item.eachLabel.trim() : "each";
+    const countOption = els.itemPackUnit.querySelector('option[value="each"]');
+    if (countOption) countOption.textContent = label;
+  }
+
+  function updateItemComputedUI() {
+    const item = getActiveItem();
+    if (!item) return;
+    const costs = Core.masterItemCosts(item);
+
+    els.itemPackCost.textContent = costs.valid ? formatUnitRate(costs.packCost) : "—";
+    els.itemPackCostUnit.textContent = costs.valid
+      ? "per " + unitLabelForKey(costs.packUnit, costs.eachLabel)
+      : "";
+
+    const rows = [];
+    if (costs.valid) {
+      const countLabel = costs.eachLabel || "each";
+      if (costs.perEach != null && costs.packFamily !== "count") {
+        rows.push(["Per " + countLabel, costs.perEach]);
+      }
+      if (costs.perGram != null && !(costs.packFamily === "weight" && costs.packUnit === "g")) {
+        rows.push(["Per g", costs.perGram]);
+      }
+      if (costs.perMl != null && !(costs.packFamily === "volume" && costs.packUnit === "ml")) {
+        rows.push(["Per ml", costs.perMl]);
+      }
+    }
+    const list = document.createDocumentFragment();
+    rows.forEach((entry) => {
+      const wrapper = document.createElement("div");
+      const term = document.createElement("dt");
+      term.textContent = entry[0];
+      const value = document.createElement("dd");
+      value.textContent = formatFineMoney(entry[1]);
+      wrapper.append(term, value);
+      list.appendChild(wrapper);
+    });
+    els.itemRates.replaceChildren(list);
+    els.itemRates.hidden = rows.length === 0;
+
+    if (costs.valid) {
+      const units = Core.supportedAmountUnits(item).map((unit) =>
+        unitLabelForKey(unit, costs.eachLabel)
+      );
+      els.itemHint.textContent = "Can be used in recipes in: " + units.join(", ") + ".";
+      els.itemHint.classList.remove("is-error");
+    } else {
+      els.itemHint.textContent = costs.error;
+      els.itemHint.classList.add("is-error");
+    }
+
+    renderSidebar();
+  }
+
+  function renderActiveItem() {
+    const item = getActiveItem();
+    if (!item) return;
+    els.itemName.value = item.name;
+    els.itemPackPrice.value = item.packPrice;
+    els.itemPackSize.value = item.packSize;
+    els.itemPackUnit.value = Core.UNITS[item.packUnit] ? item.packUnit : Core.DEFAULT_PACK_UNIT;
+    els.itemEachLabel.value = item.eachLabel || "";
+    els.itemGramsPerEach.value = item.gramsPerEach || "";
+    els.itemDensityUnit.value =
+      Core.UNITS[item.densityUnit] && Core.UNITS[item.densityUnit].family === "volume"
+        ? item.densityUnit
+        : Core.DEFAULT_DENSITY_UNIT;
+    els.itemDensityGrams.value = item.densityGrams || "";
+    els.itemCurrencySymbol.textContent = getCurrencySymbol();
+    refreshItemUnitLabels(item);
+    updateItemComputedUI();
+    updateDocumentTitle();
+  }
+
   function renderAll() {
-    renderActiveDish();
+    const itemsTab = state.tab === "items";
+    els.dishTopbar.hidden = itemsTab;
+    els.dishWorkspace.hidden = itemsTab;
+    els.itemTopbar.hidden = !itemsTab;
+    els.itemWorkspace.hidden = !itemsTab;
+    if (itemsTab) renderActiveItem();
+    else renderActiveDish();
+  }
+
+  function refreshComputed() {
+    if (state.tab === "items") updateItemComputedUI();
+    else updateComputedUI();
   }
 
   function handleNameInput(event) {
@@ -934,6 +1414,7 @@
     const kind = event.target.value === "recipe" ? "recipe" : "dish";
     if (dishKind(active) === kind) return;
     active.kind = kind;
+    state.tab = kind === "recipe" ? "recipes" : "dishes";
     touchActive();
     persist();
     renderAll();
@@ -947,7 +1428,7 @@
       lastValidFoodCostPct = state.foodCostPct;
       persist();
     }
-    updateComputedUI();
+    refreshComputed();
   }
 
   function handleFoodCostChange(event) {
@@ -955,7 +1436,24 @@
     state.foodCostPct = lastValidFoodCostPct;
     event.target.value = state.foodCostPct;
     persist();
-    updateComputedUI();
+    refreshComputed();
+  }
+
+  function handleItemInput(event) {
+    const target = event.target;
+    if (!(target instanceof Element)) return;
+    if (event.type === "input" && target.tagName === "SELECT") return;
+    const field = target.dataset.field;
+    if (!field) return;
+    const item = getActiveItem();
+    if (!item) return;
+
+    item[field] = target.value;
+    item.updatedAt = nowIso();
+    if (field === "eachLabel") refreshItemUnitLabels(item);
+    persist();
+    updateItemComputedUI();
+    updateDocumentTitle();
   }
 
   function handleServingsInput(event) {
@@ -997,6 +1495,24 @@
     updateComputedUI();
   }
 
+  function findItemByName(name) {
+    const key = name.trim().toLowerCase();
+    if (!key) return null;
+    return (
+      state.items.find(
+        (item) => !Core.isEmptyMasterItem(item) && item.name.trim().toLowerCase() === key
+      ) || null
+    );
+  }
+
+  function linkRowToItem(ingredient, item) {
+    ingredient.masterId = item.id;
+    ingredient.name = item.name;
+    if (Core.supportedAmountUnits(item).indexOf(ingredient.amountUnit) === -1) {
+      ingredient.amountUnit = Core.preferredAmountUnit(item);
+    }
+  }
+
   function handleIngredientInput(event) {
     const target = event.target;
     if (!(target instanceof Element)) return;
@@ -1012,6 +1528,27 @@
     const ingredient = active.ingredients.find((item) => item.id === rowElement.dataset.id);
     if (!ingredient) return;
 
+    if (field === "masterId" && target.tagName === "SELECT") {
+      if (target.value) {
+        const item = lookupItem(target.value);
+        if (!item) return;
+        linkRowToItem(ingredient, item);
+        touchActive();
+        persist();
+        renderIngredients({ id: ingredient.id, field: "amount" });
+        updateComputedUI();
+      } else {
+        const linked = lookupItem(ingredient.masterId);
+        if (linked) ingredient.name = linked.name;
+        ingredient.masterId = "";
+        touchActive();
+        persist();
+        renderIngredients({ id: ingredient.id, field: "name" });
+        updateComputedUI();
+      }
+      return;
+    }
+
     ingredient[field] = target.value;
     if (
       field === "recipeId" &&
@@ -1025,6 +1562,18 @@
     }
     if (field === "recipeId" && target.tagName === "SELECT" && target.selectedIndex >= 0) {
       target.title = target.options[target.selectedIndex].textContent;
+    }
+    // Typing the exact name of a master ingredient links the row to it (pack price + conversions).
+    if (field === "name" && ingredient.type !== "recipe" && !Core.isMasterRow(ingredient)) {
+      const match = findItemByName(target.value);
+      if (match) {
+        linkRowToItem(ingredient, match);
+        touchActive();
+        persist();
+        renderIngredients({ id: ingredient.id, field: "amount" });
+        updateComputedUI();
+        return;
+      }
     }
     touchActive();
     persist();
@@ -1059,10 +1608,13 @@
   function addIngredient() {
     const active = getActive();
     if (!active) return;
-    const last = active.ingredients[active.ingredients.length - 1];
+    const lastManual = active.ingredients
+      .slice()
+      .reverse()
+      .find((entry) => entry.type !== "recipe" && !Core.isMasterRow(entry));
     const ingredient = createIngredient({
-      packUnit: last ? last.packUnit : Core.DEFAULT_PACK_UNIT,
-      amountUnit: last ? last.amountUnit : Core.DEFAULT_AMOUNT_UNIT
+      packUnit: lastManual ? lastManual.packUnit : Core.DEFAULT_PACK_UNIT,
+      amountUnit: lastManual ? lastManual.amountUnit : Core.DEFAULT_AMOUNT_UNIT
     });
     active.ingredients.push(ingredient);
     touchActive();
@@ -1118,7 +1670,22 @@
   }
 
   function newDish() {
-    const kind = activeKind();
+    if (state.tab === "items") {
+      cleanupEmptyItems();
+      const current = getActiveItem();
+      if (current && Core.isEmptyMasterItem(current)) {
+        els.itemName.focus();
+        return;
+      }
+      const item = createItem();
+      state.items.push(item);
+      state.activeItemId = item.id;
+      persist();
+      renderAll();
+      els.itemName.focus();
+      return;
+    }
+    const kind = state.tab === "recipes" ? "recipe" : "dish";
     cleanupEmptyDishes();
     const active = getActive();
     if (active && dishKind(active) === kind && Core.isEmptyDish(active)) {
@@ -1133,35 +1700,56 @@
     els.dishName.focus();
   }
 
-  function switchKind(kind) {
-    if (getActive() && activeKind() === kind) return;
+  const TAB_ORDER = ["dishes", "recipes", "items"];
+
+  function switchTab(tab) {
+    if (state.tab === tab) return;
     cleanupEmptyDishes(null);
-    let next = sortedDishes().find((dish) => dishKind(dish) === kind);
-    if (!next) {
-      next = createDish({ kind });
-      state.dishes.push(next);
-    }
-    state.activeId = next.id;
-    ensureActiveHasRow();
+    cleanupEmptyItems(null);
+    state.tab = tab;
+    ensureActiveForTab();
     persist();
     renderAll();
-    if (Core.isEmptyDish(next)) els.dishName.focus();
+    if (tab === "items") {
+      const item = getActiveItem();
+      if (item && Core.isEmptyMasterItem(item)) els.itemName.focus();
+    } else {
+      const active = getActive();
+      if (active && Core.isEmptyDish(active)) els.dishName.focus();
+    }
   }
 
   function handleTabKeydown(event) {
     if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
     event.preventDefault();
-    const nextKind = event.currentTarget === els.tabRecipes ? "dish" : "recipe";
-    if (activeKind() !== nextKind) switchKind(nextKind);
-    (nextKind === "recipe" ? els.tabRecipes : els.tabDishes).focus();
+    const focused = TAB_ORDER.indexOf(event.currentTarget.dataset.tab);
+    const index = focused === -1 ? TAB_ORDER.indexOf(state.tab) : focused;
+    const step = event.key === "ArrowRight" ? 1 : -1;
+    const nextTab = TAB_ORDER[(index + step + TAB_ORDER.length) % TAB_ORDER.length];
+    switchTab(nextTab);
+    (nextTab === "items" ? els.tabItems : nextTab === "recipes" ? els.tabRecipes : els.tabDishes).focus();
   }
 
   function loadDish(id) {
-    if (id === state.activeId) return;
-    if (!state.dishes.some((dish) => dish.id === id)) return;
+    const dish = state.dishes.find((entry) => entry.id === id);
+    if (!dish) return;
+    if (id === state.activeId && state.tab !== "items") return;
     cleanupEmptyDishes(id);
+    cleanupEmptyItems(null);
     state.activeId = id;
+    state.tab = dishKind(dish) === "recipe" ? "recipes" : "dishes";
     ensureActiveHasRow();
+    persist();
+    renderAll();
+  }
+
+  function loadItem(id) {
+    if (!state.items.some((item) => item.id === id)) return;
+    if (id === state.activeItemId && state.tab === "items") return;
+    cleanupEmptyItems(id);
+    cleanupEmptyDishes(null);
+    state.activeItemId = id;
+    state.tab = "items";
     persist();
     renderAll();
   }
@@ -1203,6 +1791,36 @@
     showToast(kind === "recipe" ? "Recipe deleted." : "Dish deleted.");
   }
 
+  function deleteActiveItem() {
+    const item = getActiveItem();
+    if (!item) return;
+    const usedBy = state.dishes.filter((dish) =>
+      dish.ingredients.some((row) => Core.isMasterRow(row) && row.masterId === item.id)
+    );
+    let confirmMessage = 'Delete "' + itemName(item) + '"? This can’t be undone.';
+    if (usedBy.length > 0) {
+      confirmMessage =
+        'Delete "' +
+        itemName(item) +
+        '"? It’s used in ' +
+        usedBy.map((dish) => '"' + recipeName(dish) + '"').join(", ") +
+        ". Those rows will need a new master ingredient. This can’t be undone.";
+    }
+    if (!Core.isEmptyMasterItem(item) && !window.confirm(confirmMessage)) return;
+
+    state.items = state.items.filter((entry) => entry.id !== item.id);
+    cleanupEmptyItems(null);
+    let next = sortedItems()[0];
+    if (!next) {
+      next = createItem();
+      state.items.push(next);
+    }
+    state.activeItemId = next.id;
+    persist();
+    renderAll();
+    showToast("Item deleted.");
+  }
+
   function duplicateActiveDish() {
     const active = getActive();
     if (!active || Core.isEmptyDish(active)) return;
@@ -1232,19 +1850,28 @@
     showToast(kind === "recipe" ? "Recipe duplicated." : "Dish duplicated.");
   }
 
+  function describeCounts(dishes, items) {
+    const parts = [];
+    if (dishes > 0) parts.push(dishes + (dishes === 1 ? " dish" : " dishes"));
+    if (items > 0) parts.push(items + (items === 1 ? " master ingredient" : " master ingredients"));
+    return parts.join(" and ");
+  }
+
   function exportDishes() {
     const dishes = state.dishes.filter((dish) => !Core.isEmptyDish(dish));
-    if (dishes.length === 0) {
-      showToast("There’s nothing to export yet. Add a dish first.", "error");
+    const items = state.items.filter((item) => !Core.isEmptyMasterItem(item));
+    if (dishes.length === 0 && items.length === 0) {
+      showToast("There’s nothing to export yet. Add a dish or master ingredient first.", "error");
       return;
     }
 
     const payload = {
       app: "DishCost",
-      version: 3,
+      version: 4,
       exportedAt: nowIso(),
       currency: state.currency,
       foodCostPct: getFoodCostPct(),
+      items,
       dishes
     };
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
@@ -1256,7 +1883,7 @@
     link.click();
     link.remove();
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-    showToast("Exported " + dishes.length + (dishes.length === 1 ? " dish." : " dishes."));
+    showToast("Exported " + describeCounts(dishes.length, items.length) + ".");
   }
 
   function handleImportFile(event) {
@@ -1280,41 +1907,57 @@
         }
 
         const normalized = Core.normalizeBackup(data, makeId);
-        if (!normalized || normalized.dishes.length === 0) {
-          showToast("That file doesn’t contain any DishCost dishes.", "error");
+        if (!normalized || (normalized.dishes.length === 0 && normalized.items.length === 0)) {
+          showToast("That file doesn’t contain any DishCost dishes or master ingredients.", "error");
           return;
         }
 
-        const hadNonEmptyDish = state.dishes.some((dish) => !Core.isEmptyDish(dish));
-        let importedCount = 0;
+        const hadData =
+          state.dishes.some((dish) => !Core.isEmptyDish(dish)) ||
+          state.items.some((item) => !Core.isEmptyMasterItem(item));
+        let importedDishes = 0;
         normalized.dishes.forEach((dish) => {
-          const index = state.dishes.findIndex((item) => item.id === dish.id);
+          const index = state.dishes.findIndex((entry) => entry.id === dish.id);
           if (index === -1) state.dishes.push(dish);
           else state.dishes[index] = dish;
-          importedCount += 1;
+          importedDishes += 1;
+        });
+        let importedItems = 0;
+        normalized.items.forEach((item) => {
+          const index = state.items.findIndex((entry) => entry.id === item.id);
+          if (index === -1) state.items.push(item);
+          else state.items[index] = item;
+          importedItems += 1;
         });
 
-        if (
-          !hadNonEmptyDish &&
-          normalized.currency &&
-          CURRENCIES.indexOf(normalized.currency) !== -1
-        ) {
+        if (!hadData && normalized.currency && CURRENCIES.indexOf(normalized.currency) !== -1) {
           state.currency = normalized.currency;
         }
-        if (!hadNonEmptyDish && normalized.foodCostPct != null) {
+        if (!hadData && normalized.foodCostPct != null) {
           state.foodCostPct = String(normalized.foodCostPct);
           lastValidFoodCostPct = state.foodCostPct;
           els.foodCostPct.value = state.foodCostPct;
         }
 
-        const first =
-          normalized.dishes.find((dish) => !Core.isEmptyDish(dish)) || normalized.dishes[0];
-        state.activeId = first.id;
-        ensureActiveHasRow();
-        cleanupEmptyDishes(first.id);
+        const firstDish =
+          normalized.dishes.find((dish) => !Core.isEmptyDish(dish)) || normalized.dishes[0] || null;
+        if (firstDish) {
+          state.activeId = firstDish.id;
+          state.tab = dishKind(firstDish) === "recipe" ? "recipes" : "dishes";
+          cleanupEmptyDishes(firstDish.id);
+          cleanupEmptyItems(null);
+        } else {
+          const firstItem =
+            normalized.items.find((item) => !Core.isEmptyMasterItem(item)) || normalized.items[0];
+          state.activeItemId = firstItem.id;
+          state.tab = "items";
+          cleanupEmptyItems(firstItem.id);
+          cleanupEmptyDishes(null);
+        }
+        ensureActiveForTab();
         persist();
         renderAll();
-        showToast("Imported " + importedCount + (importedCount === 1 ? " dish." : " dishes."));
+        showToast("Imported " + describeCounts(importedDishes, importedItems) + ".");
       })
       .catch(() => {
         showToast("I couldn’t read that file. Try exporting a fresh backup.", "error");
@@ -1325,13 +1968,9 @@
     const next = event.target.value;
     if (CURRENCIES.indexOf(next) === -1) return;
     state.currency = next;
-    moneyCache = { currency: null, formatter: null, digits: 2 };
+    moneyCache = { currency: null, formatter: null, fineFormatter: null, digits: 2 };
     persist();
-    updateComputedUI();
-    const symbol = getCurrencySymbol();
-    els.ingredientRows.querySelectorAll(".currency-symbol").forEach((element) => {
-      element.textContent = symbol;
-    });
+    renderAll();
   }
 
   function updateInstallButton() {
@@ -1375,19 +2014,30 @@
 
   function bindEvents() {
     els.newDishBtn.addEventListener("click", newDish);
-    els.tabDishes.addEventListener("click", () => switchKind("dish"));
-    els.tabRecipes.addEventListener("click", () => switchKind("recipe"));
+    els.tabDishes.addEventListener("click", () => switchTab("dishes"));
+    els.tabRecipes.addEventListener("click", () => switchTab("recipes"));
+    els.tabItems.addEventListener("click", () => switchTab("items"));
     els.tabDishes.addEventListener("keydown", handleTabKeydown);
     els.tabRecipes.addEventListener("keydown", handleTabKeydown);
+    els.tabItems.addEventListener("keydown", handleTabKeydown);
     els.dishKind.addEventListener("change", handleKindChange);
     els.foodCostPct.addEventListener("input", handleFoodCostInput);
     els.foodCostPct.addEventListener("change", handleFoodCostChange);
     els.savedList.addEventListener("click", (event) => {
       const target = event.target;
       if (!(target instanceof Element)) return;
-      const item = target.closest(".dish-item");
-      if (item) loadDish(item.dataset.dishId);
+      const entry = target.closest(".dish-item");
+      if (!entry) return;
+      if (entry.dataset.itemId) loadItem(entry.dataset.itemId);
+      else loadDish(entry.dataset.dishId);
     });
+    [els.itemTopbar, els.itemWorkspace].forEach((container) => {
+      container.querySelectorAll("[data-field]").forEach((control) => {
+        control.addEventListener("input", handleItemInput);
+        if (control.tagName === "SELECT") control.addEventListener("change", handleItemInput);
+      });
+    });
+    els.deleteItemBtn.addEventListener("click", deleteActiveItem);
     els.dishName.addEventListener("input", handleNameInput);
     els.servingMode.addEventListener("change", handleServingModeChange);
     els.servings.addEventListener("input", handleServingsInput);
@@ -1426,13 +2076,10 @@
   function init() {
     populateCurrencies();
     populateServingUnits();
-    cleanupEmptyDishes();
-    if (!getActive()) {
-      const dish = createDish();
-      state.dishes.push(dish);
-      state.activeId = dish.id;
-    }
-    ensureActiveHasRow();
+    populateItemUnits();
+    cleanupEmptyDishes(state.tab === "items" ? null : undefined);
+    cleanupEmptyItems(state.tab === "items" ? undefined : null);
+    ensureActiveForTab();
     lastValidFoodCostPct = String(getFoodCostPct());
     els.foodCostPct.value = lastValidFoodCostPct;
     bindEvents();
@@ -1441,9 +2088,16 @@
     updateInstallButton();
     registerServiceWorker();
 
-    const active = getActive();
-    if (active && Core.isEmptyDish(active)) {
-      window.setTimeout(() => els.dishName.focus(), 0);
+    if (state.tab === "items") {
+      const item = getActiveItem();
+      if (item && Core.isEmptyMasterItem(item)) {
+        window.setTimeout(() => els.itemName.focus(), 0);
+      }
+    } else {
+      const active = getActive();
+      if (active && Core.isEmptyDish(active)) {
+        window.setTimeout(() => els.dishName.focus(), 0);
+      }
     }
   }
 

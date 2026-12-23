@@ -650,7 +650,7 @@ test("normalizes recipe and dish kinds and food cost percentage in backups", () 
     },
     makeId
   );
-  assert.equal(backup.version, 3);
+  assert.equal(backup.version, 4);
   assert.equal(backup.foodCostPct, 28.5);
   assert.equal(backup.dishes[0].kind, "recipe");
   assert.equal(backup.dishes[1].kind, "dish");
@@ -662,4 +662,313 @@ test("normalizes recipe and dish kinds and food cost percentage in backups", () 
   assert.equal(Core.normalizeBackup({ dishes: [], foodCostPct: 150 }, makeId).foodCostPct, null);
   assert.equal(Core.normalizeBackup({ dishes: [], foodCostPct: "abc" }, makeId).foodCostPct, null);
   assert.equal(Core.normalizeBackup({ dishes: [], foodCostPct: "33" }, makeId).foodCostPct, 33);
+  assert.deepEqual(Core.normalizeBackup({ dishes: [] }, makeId).items, []);
+});
+
+test("prices a counted master item used by weight once one piece is weighed", () => {
+  const broccolini = {
+    id: "broc",
+    name: "Broccolini",
+    packPrice: "36",
+    packSize: "18",
+    packUnit: "each",
+    eachLabel: "bunch",
+    gramsPerEach: "50"
+  };
+  const costs = Core.masterItemCosts(broccolini);
+  assert.equal(costs.valid, true);
+  assert.equal(costs.packFamily, "count");
+  assert.equal(costs.packCost, 2);
+  assert.equal(costs.perEach, 2);
+  assert.ok(Math.abs(costs.perGram - 0.04) < 0.000000001);
+  assert.equal(costs.perMl, null);
+
+  const lookupItem = (id) => (id === "broc" ? broccolini : null);
+  const costOf = (amount, amountUnit) =>
+    Core.ingredientCost({ id: "r", masterId: "broc", amount, amountUnit }, { lookupItem });
+
+  // 500 g is 10 bunches at $2 each.
+  assert.equal(costOf("500", "g").cost, 20);
+  assert.equal(costOf("2", "each").cost, 4);
+  assert.equal(costOf("0.25", "kg").cost, 10);
+  assert.ok(Math.abs(costOf("8", "oz").cost - 2 * (8 * 28.349523125) / 50) < 0.000000001);
+  assert.equal(costOf("", "g").incomplete, true);
+  assert.equal(costOf("-1", "g").invalid, true);
+});
+
+test("converts a counted master item from a weight pack too", () => {
+  const item = {
+    id: "lemon",
+    name: "Lemons",
+    packPrice: "4",
+    packSize: "1",
+    packUnit: "lb",
+    gramsPerEach: String(28.349523125)
+  };
+  const lookupItem = () => item;
+  // One lemon weighs 1 oz, so it costs a sixteenth of the $4 pound.
+  const one = Core.ingredientCost({ id: "r", masterId: "lemon", amount: "1", amountUnit: "each" }, { lookupItem });
+  assert.ok(Math.abs(one.cost - 0.25) < 0.000000001);
+  const costs = Core.masterItemCosts(item);
+  assert.ok(Math.abs(costs.perEach - 0.25) < 0.000000001);
+  assert.ok(Math.abs(costs.perGram - 4 / 453.59237) < 0.0000000001);
+  assert.equal(costs.perMl, null);
+});
+
+test("uses density to price a volume master item by weight", () => {
+  const milk = {
+    id: "milk",
+    name: "Milk",
+    packPrice: "4",
+    packSize: "1",
+    packUnit: "gal",
+    densityUnit: "cup",
+    densityGrams: "245"
+  };
+  const costs = Core.masterItemCosts(milk);
+  assert.equal(costs.valid, true);
+  assert.equal(costs.packFamily, "volume");
+  assert.equal(costs.packCost, 4);
+  assert.ok(Math.abs(costs.perMl - 4 / 3785.411784) < 0.0000000001);
+  // 1 gal = 16 cups = 3920 g, so 200 g costs 200 x 4 / 3920.
+  assert.ok(Math.abs(costs.perGram - 4 / 3920) < 0.0000000001);
+  assert.equal(costs.perEach, null);
+
+  const lookupItem = (id) => (id === "milk" ? milk : null);
+  const costOf = (amount, amountUnit) =>
+    Core.ingredientCost({ id: "r", masterId: "milk", amount, amountUnit }, { lookupItem });
+  assert.ok(Math.abs(costOf("200", "g").cost - (4 * 200) / 3920) < 0.000000001);
+  assert.equal(costOf("1", "cup").cost, 0.25);
+  assert.ok(Math.abs(costOf("1", "l").cost - 4 / 3.785411784) < 0.000000001);
+  // 16 tbsp = 1 cup.
+  assert.equal(costOf("16", "tbsp").cost, 0.25);
+});
+
+test("reports missing conversions, missing items and unfinished master items", () => {
+  const broccolini = {
+    id: "broc",
+    name: "Broccolini",
+    packPrice: "36",
+    packSize: "18",
+    packUnit: "each",
+    eachLabel: "bunch"
+  };
+  const milk = { id: "milk", name: "Milk", packPrice: "4", packSize: "1", packUnit: "gal" };
+  const lookupItem = (id) => ({ broc: broccolini, milk }[id] || null);
+
+  const noWeight = Core.ingredientCost({ id: "r", masterId: "broc", amount: "500", amountUnit: "g" }, { lookupItem });
+  assert.equal(noWeight.invalid, true);
+  assert.match(noWeight.error, /how much 1 bunch weighs in Master ingredients/i);
+  // Without a grams-per-bunch figure the count still works.
+  assert.equal(
+    Core.ingredientCost({ id: "r", masterId: "broc", amount: "2", amountUnit: "each" }, { lookupItem }).cost,
+    4
+  );
+
+  const noDensity = Core.ingredientCost({ id: "r", masterId: "milk", amount: "200", amountUnit: "g" }, { lookupItem });
+  assert.equal(noDensity.invalid, true);
+  assert.match(noDensity.error, /what 1 cup weighs in Master ingredients/i);
+  assert.equal(
+    Core.ingredientCost({ id: "r", masterId: "milk", amount: "1", amountUnit: "gal" }, { lookupItem }).cost,
+    4
+  );
+
+  const missing = Core.ingredientCost({ id: "r", masterId: "nope", amount: "1", amountUnit: "g" }, { lookupItem });
+  assert.equal(missing.invalid, true);
+  assert.match(missing.error, /not found/i);
+
+  const salt = { id: "salt", name: "Salt", packPrice: "", packSize: "1", packUnit: "kg" };
+  const unfinished = Core.ingredientCost(
+    { id: "r", masterId: "salt", amount: "5", amountUnit: "g" },
+    { lookupItem: () => salt }
+  );
+  assert.equal(unfinished.invalid, true);
+  assert.match(unfinished.error, /pack price and size for “Salt” in Master ingredients/i);
+
+  const zeroSize = Core.masterItemCosts({ id: "z", name: "Zero", packPrice: "2", packSize: "0", packUnit: "kg" });
+  assert.equal(zeroSize.valid, false);
+  assert.match(zeroSize.error, /more than 0/i);
+
+  const zeroWeight = Core.masterItemCosts({ packPrice: "2", packSize: "1", packUnit: "each", gramsPerEach: "0" });
+  assert.equal(zeroWeight.valid, false);
+  assert.match(zeroWeight.error, /weighs must be more than 0/i);
+
+  const negativeDensity = Core.masterItemCosts({ packPrice: "2", packSize: "1", packUnit: "l", densityGrams: "-1" });
+  assert.equal(negativeDensity.valid, false);
+  assert.match(negativeDensity.error, /What 1 cup weighs must be more than 0/i);
+
+  const empty = Core.masterItemCosts({ name: "Nothing" });
+  assert.equal(empty.valid, false);
+  assert.match(empty.error, /pack price and size/i);
+});
+
+test("lists the units a master item can be used in", () => {
+  const weight = { packPrice: "1", packSize: "1", packUnit: "kg" };
+  const counted = { packPrice: "1", packSize: "18", packUnit: "each", gramsPerEach: "50" };
+  const volume = { packPrice: "4", packSize: "1", packUnit: "gal" };
+  const milk = { packPrice: "4", packSize: "1", packUnit: "gal", densityGrams: "245" };
+  const everything = {
+    packPrice: "1",
+    packSize: "10",
+    packUnit: "each",
+    gramsPerEach: "50",
+    densityGrams: "245"
+  };
+
+  assert.deepEqual(Core.supportedAmountUnits(weight), ["mg", "g", "kg", "oz", "lb"]);
+  assert.deepEqual(Core.supportedAmountUnits(counted), ["mg", "g", "kg", "oz", "lb", "each"]);
+  assert.deepEqual(Core.supportedAmountUnits(volume), [
+    "ml", "cl", "dl", "l", "tsp", "tbsp", "fl oz", "cup", "pt", "qt", "gal"
+  ]);
+  assert.deepEqual(Core.supportedAmountUnits(milk), [
+    "mg", "g", "kg", "oz", "lb",
+    "ml", "cl", "dl", "l", "tsp", "tbsp", "fl oz", "cup", "pt", "qt", "gal"
+  ]);
+  assert.equal(Core.supportedAmountUnits(everything).length, Object.keys(Core.UNITS).length);
+
+  assert.equal(Core.preferredAmountUnit(weight), "g");
+  assert.equal(Core.preferredAmountUnit(counted), "g");
+  assert.equal(Core.preferredAmountUnit(volume), "ml");
+  assert.equal(Core.preferredAmountUnit(milk), "g");
+  assert.equal(Core.preferredAmountUnit({ packPrice: "1", packSize: "12", packUnit: "each" }), "each");
+});
+
+test("adds linked master rows to totals and only lists weight the app could not convert", () => {
+  const items = [
+    { id: "broc", name: "Broccolini", packPrice: "36", packSize: "18", packUnit: "each", eachLabel: "bunch", gramsPerEach: "50" },
+    { id: "milk", name: "Milk", packPrice: "4", packSize: "1", packUnit: "gal", densityUnit: "cup", densityGrams: "245" },
+    { id: "eggs", name: "Eggs", packPrice: "3.60", packSize: "12", packUnit: "each" }
+  ];
+  const lookupItem = (id) => items.find((item) => item.id === id) || null;
+  const dish = {
+    servings: "1",
+    ingredients: [
+      { id: "r1", masterId: "broc", amount: "500", amountUnit: "g" },
+      { id: "r2", masterId: "milk", amount: "1", amountUnit: "cup" },
+      { id: "r3", masterId: "eggs", amount: "2", amountUnit: "each" },
+      row({ id: "r4", name: "Stock", packPrice: "2", packSize: "1", packUnit: "l", amount: "250", amountUnit: "ml" })
+    ]
+  };
+  const calc = Core.calculateDish(dish, { lookupItem });
+  assert.equal(calc.validCount, 4);
+  assert.ok(Math.abs(calc.totalCost - 21.35) < 0.000000001);
+  assert.equal(calc.weightGrams, 745);
+  assert.ok(Math.abs(calc.volumeMl - (236.5882365 + 250)) < 0.000000001);
+  assert.equal(calc.unweighedVolumeMl, 250);
+  assert.equal(calc.countEach, 2);
+  assert.equal(calc.unweighedCountEach, 2);
+  assert.equal(calc.weightPerServingGrams, 745);
+
+  // A serving size in grams works from converted weight alone: 2 bunches = 100 g = 1 serving.
+  const sized = Core.calculateDish(
+    {
+      servings: "1",
+      servingMode: "size",
+      servingSize: "100",
+      servingSizeUnit: "g",
+      ingredients: [{ id: "r1", masterId: "broc", amount: "2", amountUnit: "each" }]
+    },
+    { lookupItem }
+  );
+  assert.equal(sized.servings, 1);
+  assert.equal(sized.weightGrams, 100);
+  assert.equal(sized.costPerServing, 4);
+  assert.equal(sized.unweighedCountEach, 0);
+  assert.equal(sized.countEach, 2);
+});
+
+test("scales linked master rows inside sub-recipes, keeping unweighed amounts separate", () => {
+  const milk = { id: "milk", name: "Milk", packPrice: "4", packSize: "1", packUnit: "gal", densityUnit: "cup", densityGrams: "245" };
+  const lookupItem = (id) => (id === "milk" ? milk : null);
+  const dishes = [
+    {
+      id: "sauce",
+      name: "Sauce",
+      servings: "2",
+      ingredients: [
+        { id: "s1", masterId: "milk", amount: "200", amountUnit: "g" },
+        row({ id: "s2", name: "Stock", packPrice: "2", packSize: "1", packUnit: "l", amount: "100", amountUnit: "ml" })
+      ]
+    },
+    {
+      id: "dish",
+      name: "Plated",
+      servings: "1",
+      ingredients: [{ id: "p1", type: "recipe", recipeId: "sauce", amount: "1" }]
+    }
+  ];
+  const lookupRecipe = (id) => dishes.find((dish) => dish.id === id) || null;
+  const sauce = Core.calculateDish(dishes[0], { lookupItem, lookupRecipe });
+  assert.equal(sauce.servings, 2);
+  assert.ok(Math.abs(sauce.weightGrams - 200) < 0.000000001);
+  assert.ok(Math.abs(sauce.volumeMl - 100) < 0.000000001);
+  assert.ok(Math.abs(sauce.unweighedVolumeMl - 100) < 0.000000001);
+  assert.ok(Math.abs(sauce.totalCost - ((4 * 200) / 3920 + 0.2)) < 0.000000001);
+
+  const plated = Core.calculateDish(dishes[1], { lookupItem, lookupRecipe });
+  assert.ok(Math.abs(plated.weightGrams - 100) < 0.000000001);
+  assert.ok(Math.abs(plated.volumeMl - 50) < 0.000000001);
+  assert.ok(Math.abs(plated.unweighedVolumeMl - 50) < 0.000000001);
+  assert.ok(Math.abs(plated.totalCost - sauce.totalCost / 2) < 0.000000001);
+});
+
+test("normalizes master items and linked rows in backups", () => {
+  let counter = 0;
+  const makeId = (prefix) => prefix + "-new-" + ++counter;
+  const backup = Core.normalizeBackup(
+    {
+      items: [
+        {
+          id: "i1",
+          name: "Broccolini",
+          packPrice: 36,
+          packSize: 18,
+          packUnit: "each",
+          eachLabel: " bunch ",
+          gramsPerEach: 50
+        },
+        { id: "i1", name: "Milk", packUnit: "cup", densityUnit: "cup", densityGrams: "245" },
+        { name: "Weird", packUnit: "cup", densityUnit: "kg" },
+        "nope"
+      ],
+      dishes: [
+        {
+          id: "d1",
+          name: "Dish",
+          ingredients: [{ id: "r1", masterId: "i1", amount: "500", amountUnit: "g" }]
+        }
+      ]
+    },
+    makeId
+  );
+  assert.equal(backup.version, 4);
+  assert.equal(backup.items.length, 3);
+  assert.equal(backup.items[0].id, "i1");
+  assert.equal(backup.items[0].packPrice, "36");
+  assert.equal(backup.items[0].packSize, "18");
+  assert.equal(backup.items[0].packUnit, "each");
+  assert.equal(backup.items[0].eachLabel, "bunch");
+  assert.equal(backup.items[0].gramsPerEach, "50");
+  assert.equal(backup.items[0].densityUnit, "cup");
+  assert.equal(backup.items[0].densityGrams, "");
+  assert.notEqual(backup.items[1].id, "i1");
+  assert.equal(backup.items[1].densityGrams, "245");
+  assert.equal(backup.items[2].densityUnit, "cup");
+  assert.equal(backup.dishes[0].ingredients[0].type, "item");
+  assert.equal(backup.dishes[0].ingredients[0].masterId, "i1");
+  assert.equal(backup.dishes[0].ingredients[0].amountUnit, "g");
+
+  assert.equal(Core.isEmptyMasterItem({ name: "", packPrice: "", packSize: "", gramsPerEach: "", densityGrams: "" }), true);
+  assert.equal(Core.isEmptyMasterItem({ name: "Salt", packPrice: "", packSize: "", gramsPerEach: "", densityGrams: "" }), false);
+  assert.equal(Core.isEmptyMasterItem({ name: "", packPrice: "", packSize: "", gramsPerEach: "50", densityGrams: "" }), false);
+  assert.equal(Core.isEmptyMasterItem({ name: "", packPrice: "", packSize: "", gramsPerEach: "", densityGrams: "245" }), false);
+  assert.equal(Core.isMasterRow({ id: "r", masterId: "i1", amount: "1" }), true);
+  assert.equal(Core.isMasterRow({ id: "r", masterId: "", name: "Flour" }), false);
+  assert.equal(Core.isMasterRow({ id: "r", type: "recipe", recipeId: "x", masterId: "i1" }), false);
+
+  // Master items alone are a valid backup (no dishes yet).
+  const itemsOnly = Core.normalizeBackup({ items: [{ id: "i1", name: "Salt" }] }, makeId);
+  assert.equal(itemsOnly.dishes.length, 0);
+  assert.equal(itemsOnly.items.length, 1);
+  assert.equal(Core.normalizeBackup({ nope: true }, makeId), null);
 });

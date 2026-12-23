@@ -23,12 +23,15 @@
         </div>
       </div>
 
-      <div class="library-tabs" role="tablist" aria-label="Recipes and final dishes">
-        <button id="tabDishes" class="library-tab" type="button" role="tab" aria-selected="true" aria-controls="savedList">
+      <div class="library-tabs" role="tablist" aria-label="Final dishes, recipes and master ingredients">
+        <button id="tabDishes" class="library-tab" type="button" role="tab" data-tab="dishes" aria-selected="true" aria-controls="savedList">
           Final dishes <span id="dishCount" class="count-badge">0</span>
         </button>
-        <button id="tabRecipes" class="library-tab" type="button" role="tab" aria-selected="false" aria-controls="savedList" tabindex="-1">
+        <button id="tabRecipes" class="library-tab" type="button" role="tab" data-tab="recipes" aria-selected="false" aria-controls="savedList" tabindex="-1">
           Recipes <span id="recipeCount" class="count-badge">0</span>
+        </button>
+        <button id="tabItems" class="library-tab library-tab-wide" type="button" role="tab" data-tab="items" aria-selected="false" aria-controls="savedList" tabindex="-1">
+          Master ingredients <span id="itemCount" class="count-badge">0</span>
         </button>
       </div>
 
@@ -78,7 +81,7 @@
     </aside>
 
     <main class="main">
-      <header class="topbar">
+      <header id="dishTopbar" class="topbar">
         <div class="dish-heading">
           <select id="dishKind" class="kind-select" aria-label="Final dish or recipe">
             <option value="dish">Dish name</option>
@@ -99,7 +102,7 @@
         </div>
       </header>
 
-      <div class="workspace">
+      <div id="dishWorkspace" class="workspace">
         <section class="editor" aria-labelledby="ingredientsTitle">
           <div class="editor-top">
             <div>
@@ -140,7 +143,7 @@
             </div>
           </div>
 
-          <p class="editor-footnote">Units convert automatically within weight (mg, g, kg, oz, lb), volume (ml, cl, dl, L, tsp, tbsp, fl oz, cup, pt, qt, gal) and count (each). Weight is converted to grams for the total; volume is converted to millilitres but isn’t treated as weight, because grams depend on the ingredient. Servings can be a count or a serving size (for example 180 g); with a serving size, the app divides it into the matching total weight, volume or each count. A recipe used as an ingredient is measured in its servings. Total weight adds up weight ingredients only; each and volume items are listed separately.</p>
+          <p class="editor-footnote">Units convert automatically within weight (mg, g, kg, oz, lb), volume (ml, cl, dl, L, tsp, tbsp, fl oz, cup, pt, qt, gal) and count (each). Weight is converted to grams for the total; volume is converted to millilitres and only counts toward weight when the master ingredient says what it weighs. Type a master ingredient’s name (or pick it from the list) to use its pack price and conversions; other rows are one-off prices entered here. Servings can be a count or a serving size (for example 180 g); with a serving size, the app divides it into the matching total weight, volume or each count. A recipe used as an ingredient is measured in its servings. Total weight adds up weight ingredients only; unweighed volume and count items are listed separately.</p>
         </section>
 
         <aside class="summary" aria-label="Price summary">
@@ -190,9 +193,90 @@
           </div>
         </aside>
       </div>
+
+      <header id="itemTopbar" class="topbar" hidden>
+        <div class="dish-heading">
+          <label class="eyebrow" for="itemName">Master ingredient</label>
+          <input id="itemName" class="dish-name-input" type="text" data-field="name" placeholder="e.g. Broccolini" autocomplete="off" maxlength="160">
+        </div>
+        <div class="topbar-actions">
+          <span id="itemSaveStatus" class="save-status" role="status"><span class="save-dot" aria-hidden="true"></span>Saved</span>
+          <button id="deleteItemBtn" class="btn btn-quiet btn-danger" type="button">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5"/></svg>
+            Delete
+          </button>
+        </div>
+      </header>
+
+      <div id="itemWorkspace" class="workspace" hidden>
+        <section class="editor" aria-labelledby="itemPackTitle">
+          <div class="editor-top">
+            <div>
+              <h2 id="itemPackTitle">Pack &amp; conversions</h2>
+              <p class="muted">What you pay for a pack, and how much one piece or one cup of it weighs.</p>
+            </div>
+          </div>
+
+          <div class="ingredients-card item-card">
+            <div class="item-form">
+              <div class="field">
+                <label class="field-label" for="itemPackPrice">Pack price</label>
+                <div class="input-affix">
+                  <span id="itemCurrencySymbol" class="currency-symbol" aria-hidden="true">$</span>
+                  <input id="itemPackPrice" class="input" type="number" data-field="packPrice" min="0" step="any" inputmode="decimal" placeholder="0.00">
+                </div>
+              </div>
+              <div class="field">
+                <label class="field-label" for="itemPackSize">Pack size</label>
+                <div class="input-group">
+                  <input id="itemPackSize" class="input" type="number" data-field="packSize" min="0" step="any" inputmode="decimal" placeholder="e.g. 18">
+                  <select id="itemPackUnit" class="select" data-field="packUnit" aria-label="Pack unit"></select>
+                </div>
+              </div>
+            </div>
+
+            <div class="conv-row">
+              <span class="conv-text" aria-hidden="true">1</span>
+              <input id="itemEachLabel" class="input conv-label-input" type="text" data-field="eachLabel" placeholder="each" maxlength="24" autocomplete="off" aria-label="What one piece is called, for example bunch">
+              <span class="conv-text" aria-hidden="true">weighs</span>
+              <div class="input-group conv-value">
+                <input id="itemGramsPerEach" class="input" type="number" data-field="gramsPerEach" min="0" step="any" inputmode="decimal" placeholder="e.g. 50" aria-label="How many grams one piece weighs">
+                <span class="unit-static" aria-hidden="true">g</span>
+              </div>
+            </div>
+
+            <div class="conv-row">
+              <span class="conv-text" aria-hidden="true">1</span>
+              <select id="itemDensityUnit" class="select conv-unit-select" data-field="densityUnit" aria-label="The volume that was weighed"></select>
+              <span class="conv-text" aria-hidden="true">weighs</span>
+              <div class="input-group conv-value">
+                <input id="itemDensityGrams" class="input" type="number" data-field="densityGrams" min="0" step="any" inputmode="decimal" placeholder="e.g. 245" aria-label="How many grams that volume weighs">
+                <span class="unit-static" aria-hidden="true">g</span>
+              </div>
+            </div>
+          </div>
+
+          <p class="editor-footnote">Recipes linked to this item can be entered in grams, ounces, millilitres, cups or the piece name once the matching line is filled in. “1 bunch weighs 50 g” lets a pack of bunches be used by weight; “1 cup weighs 245 g” lets a gallon of milk be used by weight. Leave a line empty if you don’t use the item that way.</p>
+        </section>
+
+        <aside class="summary" aria-label="Master ingredient unit cost">
+          <div class="summary-card item-summary">
+            <div class="summary-top">
+              <span class="summary-kicker">Unit cost</span>
+            </div>
+            <div class="item-pack-cost">
+              <span id="itemPackCost">—</span>
+              <span id="itemPackCostUnit" class="item-pack-cost-unit"></span>
+            </div>
+            <dl id="itemRates" class="summary-details item-rates" hidden></dl>
+            <p id="itemHint" class="summary-hint">Enter a pack price and size to see unit costs.</p>
+          </div>
+        </aside>
+      </div>
     </main>
   </div>
 
+  <datalist id="masterItemList"></datalist>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
   <script src="core.js"></script>

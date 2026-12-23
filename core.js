@@ -38,6 +38,7 @@
   const DEFAULT_PACK_UNIT = "kg";
   const DEFAULT_AMOUNT_UNIT = "g";
   const DEFAULT_SERVING_SIZE_UNIT = "g";
+  const DEFAULT_DENSITY_UNIT = "cup";
 
   function isBlank(value) {
     return String(value == null ? "" : value).trim() === "";
@@ -74,8 +75,24 @@
     return pct;
   }
 
+  function volumeUnitFor(value) {
+    return Object.prototype.hasOwnProperty.call(UNITS, value) && UNITS[value].family === "volume"
+      ? value
+      : DEFAULT_DENSITY_UNIT;
+  }
+
   function isRecipeRow(row) {
     return Boolean(row && typeof row === "object" && row.type === "recipe");
+  }
+
+  function isMasterRow(row) {
+    return Boolean(
+      row &&
+      typeof row === "object" &&
+      !isRecipeRow(row) &&
+      typeof row.masterId === "string" &&
+      row.masterId.trim()
+    );
   }
 
   function rowHasAnyInput(row) {
@@ -83,6 +100,7 @@
     if (isRecipeRow(row)) {
       return !isBlank(row.recipeId) || !isBlank(row.amount);
     }
+    if (isMasterRow(row)) return true;
     return (
       !isBlank(row.name) ||
       !isBlank(row.packPrice) ||
@@ -194,11 +212,14 @@
           ? options
           : {
               lookupRecipe: options && options.lookupRecipe,
+              lookupItem: options && options.lookupItem,
               cache: new Map(),
               stack: new Set()
             };
       return recipeIngredientCost(safeRow, ctx);
     }
+
+    if (isMasterRow(safeRow)) return masterIngredientCost(safeRow, options);
 
     const packPriceRaw = safeRow.packPrice;
     const packSizeRaw = safeRow.packSize;
@@ -239,6 +260,185 @@
     return validResult(cost);
   }
 
+  // A master ingredient is what you buy (pack) plus what one piece or one cup of it weighs.
+  function masterItemInfo(item) {
+    const safe = item && typeof item === "object" ? item : {};
+    const packUnit = unitFor(safe.packUnit, DEFAULT_PACK_UNIT);
+    const packUnitInfo = UNITS[packUnit];
+    const packPrice = parseNumber(safe.packPrice);
+    const packSize = parseNumber(safe.packSize);
+
+    let packStatus = "valid";
+    if (isBlank(safe.packPrice) && isBlank(safe.packSize)) packStatus = "empty";
+    else if (isBlank(safe.packPrice) || isBlank(safe.packSize)) packStatus = "incomplete";
+    else if (
+      !Number.isFinite(packPrice) ||
+      packPrice < 0 ||
+      !Number.isFinite(packSize) ||
+      packSize <= 0
+    ) {
+      packStatus = "invalid";
+    }
+
+    const eachRaw = parseNumber(safe.gramsPerEach);
+    const gramsPerEachInvalid = !isBlank(safe.gramsPerEach) && (!Number.isFinite(eachRaw) || eachRaw <= 0);
+    const gramsPerEach = !gramsPerEachInvalid && Number.isFinite(eachRaw) && eachRaw > 0 ? eachRaw : null;
+
+    const densityUnit = volumeUnitFor(safe.densityUnit);
+    const densityRaw = parseNumber(safe.densityGrams);
+    const densityInvalid = !isBlank(safe.densityGrams) && (!Number.isFinite(densityRaw) || densityRaw <= 0);
+    const densityGrams = !densityInvalid && Number.isFinite(densityRaw) && densityRaw > 0 ? densityRaw : null;
+
+    return {
+      packUnit,
+      packUnitInfo,
+      packFamily: packUnitInfo.family,
+      packPrice,
+      packSize,
+      packStatus,
+      eachLabel: typeof safe.eachLabel === "string" ? safe.eachLabel.trim().slice(0, 24) : "",
+      gramsPerEach,
+      gramsPerEachInvalid,
+      densityUnit,
+      densityGrams,
+      densityInvalid,
+      gramsPerMl: densityGrams == null ? null : densityGrams / UNITS[densityUnit].factor
+    };
+  }
+
+  function amountToGrams(info, amount, amountUnit) {
+    const unitInfo = UNITS[unitFor(amountUnit, DEFAULT_AMOUNT_UNIT)];
+    const base = amount * unitInfo.factor;
+    if (unitInfo.family === "weight") return { grams: base, error: "" };
+    if (unitInfo.family === "count") {
+      if (info.gramsPerEach == null) return { grams: null, error: "missing-g-per-each" };
+      return { grams: base * info.gramsPerEach, error: "" };
+    }
+    if (info.gramsPerMl == null) return { grams: null, error: "missing-density" };
+    return { grams: base * info.gramsPerMl, error: "" };
+  }
+
+  function gramsToPackFamily(info, grams) {
+    if (info.packFamily === "weight") return { amount: grams, error: "" };
+    if (info.packFamily === "count") {
+      if (info.gramsPerEach == null) return { amount: null, error: "missing-g-per-each" };
+      return { amount: grams / info.gramsPerEach, error: "" };
+    }
+    if (info.gramsPerMl == null) return { amount: null, error: "missing-density" };
+    return { amount: grams / info.gramsPerMl, error: "" };
+  }
+
+  // Converts an amount in any unit to the item's pack family (g / ml / each). Families only cross through grams.
+  function convertToPackFamily(info, amount, amountUnit) {
+    const unitInfo = UNITS[unitFor(amountUnit, DEFAULT_AMOUNT_UNIT)];
+    if (unitInfo.family === info.packFamily) return { amount: amount * unitInfo.factor, error: "" };
+    const inGrams = amountToGrams(info, amount, amountUnit);
+    if (inGrams.grams == null) return { amount: null, error: inGrams.error };
+    return gramsToPackFamily(info, inGrams.grams);
+  }
+
+  function masterConversionError(info, error) {
+    if (error === "missing-g-per-each") {
+      return "Tell DishCost how much 1 " + (info.eachLabel || "each") + " weighs in Master ingredients.";
+    }
+    return "Tell DishCost what 1 " + UNITS[info.densityUnit].label + " weighs in Master ingredients.";
+  }
+
+  function masterIngredientCost(row, options) {
+    const lookup = options && typeof options.lookupItem === "function" ? options.lookupItem : null;
+    const masterId = typeof row.masterId === "string" ? row.masterId.trim() : "";
+    const item = lookup ? lookup(masterId) : null;
+    if (!item) return invalidResult("Master ingredient not found. It may have been deleted.");
+
+    const name = String(item.name || "").trim() || "Untitled item";
+    const info = masterItemInfo(item);
+    if (info.packStatus === "empty" || info.packStatus === "incomplete") {
+      return invalidResult("Add a pack price and size for “" + name + "” in Master ingredients.");
+    }
+    if (info.packStatus === "invalid") {
+      return invalidResult("Fix the pack price or size for “" + name + "” in Master ingredients.");
+    }
+
+    const amountRaw = row.amount;
+    if (isBlank(amountRaw)) return incompleteResult("");
+
+    const amount = parseNumber(amountRaw);
+    if (!Number.isFinite(amount) || amount < 0) {
+      return invalidResult("Amount used must be 0 or more.");
+    }
+
+    const converted = convertToPackFamily(info, amount, row.amountUnit);
+    if (converted.error) return invalidResult(masterConversionError(info, converted.error));
+
+    const cost =
+      (info.packPrice / (info.packSize * info.packUnitInfo.factor)) * converted.amount;
+    return validResult(cost);
+  }
+
+  function masterItemCosts(item) {
+    const info = masterItemInfo(item);
+    const out = Object.assign({}, info, {
+      valid: false,
+      error: "",
+      packCost: null,
+      perGram: null,
+      perMl: null,
+      perEach: null
+    });
+
+    if (info.gramsPerEachInvalid) {
+      out.error = "How much 1 " + (info.eachLabel || "each") + " weighs must be more than 0.";
+      return out;
+    }
+    if (info.densityInvalid) {
+      out.error = "What 1 " + UNITS[info.densityUnit].label + " weighs must be more than 0.";
+      return out;
+    }
+    if (info.packStatus === "empty") {
+      out.error = "Enter a pack price and size to see unit costs.";
+      return out;
+    }
+    if (info.packStatus === "incomplete") {
+      out.error = "Enter both a pack price and a pack size.";
+      return out;
+    }
+    if (info.packStatus === "invalid") {
+      out.error = "Pack price must be 0 or more and pack size must be more than 0.";
+      return out;
+    }
+
+    const costPerBase = info.packPrice / (info.packSize * info.packUnitInfo.factor);
+    out.valid = true;
+    out.packCost = info.packPrice / info.packSize;
+    if (info.packFamily === "weight") {
+      out.perGram = costPerBase;
+      if (info.gramsPerMl != null) out.perMl = costPerBase * info.gramsPerMl;
+      if (info.gramsPerEach != null) out.perEach = costPerBase * info.gramsPerEach;
+    } else if (info.packFamily === "volume") {
+      out.perMl = costPerBase;
+      if (info.gramsPerMl != null) out.perGram = costPerBase / info.gramsPerMl;
+    } else {
+      out.perEach = costPerBase;
+      if (info.gramsPerEach != null) {
+        out.perGram = costPerBase / info.gramsPerEach;
+        if (info.gramsPerMl != null) out.perMl = out.perGram * info.gramsPerMl;
+      }
+    }
+    return out;
+  }
+
+  function supportedAmountUnits(item) {
+    const info = masterItemInfo(item);
+    return Object.keys(UNITS).filter((unit) => convertToPackFamily(info, 1, unit).error === "");
+  }
+
+  function preferredAmountUnit(item) {
+    const info = masterItemInfo(item);
+    if (info.packFamily === "count") return info.gramsPerEach != null ? "g" : "each";
+    if (info.packFamily === "volume") return info.gramsPerMl != null ? "g" : "ml";
+    return "g";
+  }
+
   function percentageOf(part, whole) {
     if (!Number.isFinite(part) || !Number.isFinite(whole) || part < 0 || whole <= 0) {
       return null;
@@ -254,13 +454,19 @@
   }
 
   function emptyQuantity() {
-    return { weight: 0, volume: 0, count: 0, incomplete: false };
+    return {
+      weight: 0, volume: 0, count: 0,
+      unweighedVolume: 0, unweighedCount: 0,
+      incomplete: false
+    };
   }
 
   function addQuantity(target, qty) {
     target.weight += qty.weight;
     target.volume += qty.volume;
     target.count += qty.count;
+    target.unweighedVolume += qty.unweighedVolume;
+    target.unweighedCount += qty.unweighedCount;
     if (qty.incomplete) target.incomplete = true;
   }
 
@@ -289,6 +495,8 @@
       qty.weight = sub.weightGrams * factor;
       qty.volume = sub.volumeMl * factor;
       qty.count = sub.countEach * factor;
+      qty.unweighedVolume = sub.unweighedVolumeMl * factor;
+      qty.unweighedCount = sub.unweighedCountEach * factor;
       qty.incomplete = sub.quantityIncomplete;
       return qty;
     }
@@ -299,11 +507,38 @@
       return qty;
     }
 
+    if (isMasterRow(row)) {
+      const lookup = ctx && typeof ctx.lookupItem === "function" ? ctx.lookupItem : null;
+      const item = lookup ? lookup(row.masterId.trim()) : null;
+      if (!item) return qty;
+      const info = masterItemInfo(item);
+      const unitInfo = UNITS[unitFor(row.amountUnit, DEFAULT_AMOUNT_UNIT)];
+      const base = amount * unitInfo.factor;
+      if (unitInfo.family === "weight") {
+        qty.weight = base;
+      } else if (unitInfo.family === "volume") {
+        qty.volume = base;
+        if (info.gramsPerMl != null) qty.weight = base * info.gramsPerMl;
+        else qty.unweighedVolume = base;
+      } else {
+        qty.count = base;
+        if (info.gramsPerEach != null) qty.weight = base * info.gramsPerEach;
+        else qty.unweighedCount = base;
+      }
+      return qty;
+    }
+
     const unitInfo = UNITS[unitFor(row.amountUnit, DEFAULT_AMOUNT_UNIT)];
     const base = amount * unitInfo.factor;
-    if (unitInfo.family === "weight") qty.weight = base;
-    else if (unitInfo.family === "volume") qty.volume = base;
-    else qty.count = base;
+    if (unitInfo.family === "weight") {
+      qty.weight = base;
+    } else if (unitInfo.family === "volume") {
+      qty.volume = base;
+      qty.unweighedVolume = base;
+    } else {
+      qty.count = base;
+      qty.unweighedCount = base;
+    }
     return qty;
   }
 
@@ -405,6 +640,8 @@
       weightPerServingGrams: quantities.weight / servings,
       volumeMl: quantities.volume,
       countEach: quantities.count,
+      unweighedVolumeMl: quantities.unweighedVolume,
+      unweighedCountEach: quantities.unweighedCount,
       quantityIncomplete: quantities.incomplete,
       cycle
     };
@@ -424,6 +661,7 @@
         : 0.5;
     const ctx = {
       lookupRecipe: options && typeof options.lookupRecipe === "function" ? options.lookupRecipe : null,
+      lookupItem: options && typeof options.lookupItem === "function" ? options.lookupItem : null,
       cache: new Map(),
       stack: new Set()
     };
@@ -493,6 +731,7 @@
       type: "item",
       name: typeof safe.name === "string" ? safe.name.slice(0, 160) : "",
       recipeId: "",
+      masterId: typeof safe.masterId === "string" ? safe.masterId.trim().slice(0, 100) : "",
       packPrice: toInputString(safe.packPrice),
       packSize: toInputString(safe.packSize),
       packUnit: unitFor(safe.packUnit, DEFAULT_PACK_UNIT),
@@ -536,13 +775,48 @@
     };
   }
 
+  function normalizeMasterItem(raw, makeId, seenItemIds) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+    let id = typeof raw.id === "string" && raw.id.trim() ? raw.id.trim().slice(0, 100) : "";
+    if (!id || seenItemIds.has(id)) id = makeId("item");
+    seenItemIds.add(id);
+
+    const now = new Date().toISOString();
+    return {
+      id,
+      name: typeof raw.name === "string" ? raw.name.slice(0, 160) : "",
+      packPrice: toInputString(raw.packPrice),
+      packSize: toInputString(raw.packSize),
+      packUnit: unitFor(raw.packUnit, DEFAULT_PACK_UNIT),
+      eachLabel: typeof raw.eachLabel === "string" ? raw.eachLabel.trim().slice(0, 24) : "",
+      gramsPerEach: toInputString(raw.gramsPerEach),
+      densityUnit: volumeUnitFor(raw.densityUnit),
+      densityGrams: toInputString(raw.densityGrams),
+      createdAt: typeof raw.createdAt === "string" && raw.createdAt ? raw.createdAt : now,
+      updatedAt: typeof raw.updatedAt === "string" && raw.updatedAt ? raw.updatedAt : now
+    };
+  }
+
+  function isEmptyMasterItem(item) {
+    if (!item || typeof item !== "object") return true;
+    return (
+      isBlank(item.name) &&
+      isBlank(item.packPrice) &&
+      isBlank(item.packSize) &&
+      isBlank(item.gramsPerEach) &&
+      isBlank(item.densityGrams)
+    );
+  }
+
   function normalizeBackup(data, makeId) {
     if (!data || typeof data !== "object" || Array.isArray(data)) return null;
-    if (!Array.isArray(data.dishes)) return null;
+    if (!Array.isArray(data.dishes) && !Array.isArray(data.items)) return null;
     if (typeof makeId !== "function") throw new Error("makeId is required");
+    const rawDishes = Array.isArray(data.dishes) ? data.dishes : [];
+    const rawItems = Array.isArray(data.items) ? data.items : [];
 
     const referencedRecipeIds = new Set();
-    data.dishes.forEach((dish) => {
+    rawDishes.forEach((dish) => {
       if (!dish || typeof dish !== "object" || !Array.isArray(dish.ingredients)) return;
       dish.ingredients.forEach((item) => {
         if (
@@ -559,8 +833,13 @@
 
     const seenDishIds = new Set();
     const seenIngredientIds = new Set();
-    const dishes = data.dishes
+    const dishes = rawDishes
       .map((dish) => normalizeDish(dish, makeId, seenDishIds, seenIngredientIds, referencedRecipeIds))
+      .filter(Boolean);
+
+    const seenItemIds = new Set();
+    const items = rawItems
+      .map((item) => normalizeMasterItem(item, makeId, seenItemIds))
       .filter(Boolean);
 
     const currency =
@@ -569,10 +848,11 @@
         : null;
 
     return {
-      version: 3,
+      version: 4,
       currency,
       foodCostPct: foodCostPctFromBackup(data.foodCostPct),
-      dishes
+      dishes,
+      items
     };
   }
 
@@ -584,15 +864,21 @@
     DEFAULT_PACK_UNIT,
     DEFAULT_AMOUNT_UNIT,
     DEFAULT_SERVING_SIZE_UNIT,
+    DEFAULT_DENSITY_UNIT,
     parseNumber,
     normalizeFoodCostPct,
+    isMasterRow,
     rowHasAnyInput,
     ingredientCost,
+    masterItemCosts,
+    supportedAmountUnits,
+    preferredAmountUnit,
     percentageOf,
     roundUpTo,
     calculateDish,
     canUseRecipeAsIngredient,
     isEmptyDish,
+    isEmptyMasterItem,
     normalizeBackup
   };
 });
