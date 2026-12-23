@@ -1196,6 +1196,105 @@ input[type="number"]::-webkit-outer-spin-button {
   color: #9fb8ad;
 }
 
+/* Mascot */
+
+.mascot {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  margin-top: 10px;
+  pointer-events: none;
+  user-select: none;
+}
+
+.mascot-bubble {
+  position: relative;
+  z-index: 1;
+  margin: 0 -20px 58px 0;
+  padding: 7px 11px;
+  border: 1px solid var(--line);
+  border-radius: 14px 14px 5px 14px;
+  background: var(--paper);
+  box-shadow: 0 6px 16px rgba(48, 38, 24, 0.06);
+  color: var(--green);
+  font-family: var(--font-display);
+  font-size: 13px;
+  font-style: italic;
+  line-height: 1.2;
+  white-space: nowrap;
+  transform: rotate(-2deg);
+}
+
+.mascot-bubble::after {
+  content: "";
+  position: absolute;
+  right: 6px;
+  bottom: -6px;
+  width: 10px;
+  height: 10px;
+  border-right: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  border-bottom-right-radius: 2px;
+  background: var(--paper);
+  transform: rotate(45deg);
+}
+
+.mascot-art {
+  flex: 0 0 auto;
+  width: 112px;
+  height: auto;
+  overflow: visible;
+}
+
+.mascot-body {
+  transform-box: view-box;
+  transform-origin: 70px 137px;
+  animation: mascot-bob 3.8s ease-in-out infinite;
+}
+
+.mascot-eyes {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: mascot-blink 5.4s linear infinite;
+}
+
+.mascot-arm {
+  transform-box: view-box;
+  transform-origin: 93px 93px;
+  animation: mascot-wave 2.6s ease-in-out infinite alternate;
+}
+
+@keyframes mascot-bob {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-2.2px);
+  }
+}
+
+@keyframes mascot-blink {
+  0%,
+  92%,
+  100% {
+    transform: scaleY(1);
+  }
+  95%,
+  97% {
+    transform: scaleY(0.12);
+  }
+}
+
+@keyframes mascot-wave {
+  from {
+    transform: rotate(-2deg);
+  }
+  to {
+    transform: rotate(5deg);
+  }
+}
+
 /* Buttons and controls */
 
 .btn {
@@ -1614,5 +1713,11 @@ input[type="number"]::-webkit-outer-spin-button {
     scroll-behavior: auto !important;
     transition-duration: 0.01ms !important;
     animation-duration: 0.01ms !important;
+  }
+
+  .mascot-body,
+  .mascot-eyes,
+  .mascot-arm {
+    animation: none !important;
   }
 }
