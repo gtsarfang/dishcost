@@ -519,3 +519,147 @@ test("normalizes backups, deduplicates ids, and rejects malformed data", () => {
   assert.equal(Core.normalizeBackup({ dishes: "nope" }, makeId), null);
   assert.equal(Core.normalizeBackup(null, makeId), null);
 });
+
+test("converts every weight unit to grams and every volume unit to millilitres", () => {
+  const grams = { mg: 0.001, g: 1, kg: 1000, oz: 28.349523125, lb: 453.59237 };
+  Object.keys(grams).forEach((unit) => {
+    const dish = Core.calculateDish({
+      servings: "1",
+      ingredients: [row({ packPrice: "3.30", packSize: "1", packUnit: unit, amount: "1", amountUnit: unit })]
+    });
+    assert.equal(Core.UNITS[unit].family, "weight", unit + " family");
+    assert.ok(Math.abs(dish.weightGrams - grams[unit]) < 0.000000001, unit + " weight in grams");
+    assert.equal(dish.volumeMl, 0, unit + " should not add volume");
+    assert.ok(Math.abs(dish.totalCost - 3.3) < 0.000000001, unit + " cost");
+  });
+
+  const ml = {
+    ml: 1, cl: 10, dl: 100, l: 1000,
+    tsp: 4.92892159375, tbsp: 14.78676478125, "fl oz": 29.5735295625,
+    cup: 236.5882365, pt: 473.176473, qt: 946.352946, gal: 3785.411784
+  };
+  Object.keys(ml).forEach((unit) => {
+    const dish = Core.calculateDish({
+      servings: "1",
+      ingredients: [row({ packPrice: "3.30", packSize: "1", packUnit: unit, amount: "1", amountUnit: unit })]
+    });
+    assert.equal(Core.UNITS[unit].family, "volume", unit + " family");
+    assert.ok(Math.abs(dish.volumeMl - ml[unit]) < 0.000000001, unit + " volume in ml");
+    assert.equal(dish.weightGrams, 0, unit + " should not add weight");
+    assert.ok(Math.abs(dish.totalCost - 3.3) < 0.000000001, unit + " cost");
+  });
+});
+
+test("converts across new weight and volume units, including gallons and ounces", () => {
+  const costFromOz = Core.ingredientCost(
+    row({ packPrice: "3.2", packSize: "16", packUnit: "oz", amount: "1", amountUnit: "lb" })
+  ).cost;
+  assert.ok(Math.abs(costFromOz - 3.2) < 0.000000001);
+
+  const costMg = Core.ingredientCost(
+    row({ packPrice: "10", packSize: "1", packUnit: "kg", amount: "500", amountUnit: "mg" })
+  ).cost;
+  assert.ok(Math.abs(costMg - 0.005) < 0.000000000001);
+
+  const costGal = Core.ingredientCost(
+    row({ packPrice: "8", packSize: "1", packUnit: "gal", amount: "2", amountUnit: "l" })
+  ).cost;
+  assert.ok(Math.abs(costGal - 16 / 3.785411784) < 0.000000001);
+
+  const costCups = Core.ingredientCost(
+    row({ packPrice: "4", packSize: "1", packUnit: "qt", amount: "4", amountUnit: "cup" })
+  ).cost;
+  assert.ok(Math.abs(costCups - 4) < 0.000000001);
+
+  const costTbsp = Core.ingredientCost(
+    row({ packPrice: "6", packSize: "1", packUnit: "fl oz", amount: "1", amountUnit: "tbsp" })
+  ).cost;
+  assert.ok(Math.abs(costTbsp - 3) < 0.000000001);
+
+  // 2 gal batch, 1 qt per serving = 8 servings at $1 each.
+  const batch = Core.calculateDish({
+    servings: "1",
+    servingMode: "size",
+    servingSize: "1",
+    servingSizeUnit: "qt",
+    ingredients: [row({ packPrice: "8", packSize: "2", packUnit: "gal", amount: "2", amountUnit: "gal" })]
+  });
+  assert.ok(Math.abs(batch.servings - 8) < 0.000000001);
+  assert.equal(batch.costPerServing, 1);
+
+  // Volume still does not count as weight, even in gallons.
+  const gallons = Core.calculateDish({
+    servings: "1",
+    ingredients: [row({ packPrice: "8", packSize: "1", packUnit: "gal", amount: "1", amountUnit: "gal" })]
+  });
+  assert.equal(gallons.weightGrams, 0);
+  assert.ok(Math.abs(gallons.volumeMl - 3785.411784) < 0.000000001);
+});
+
+test("uses the food cost percentage option and falls back for invalid values", () => {
+  const dish = {
+    servings: "2",
+    ingredients: [row({ packPrice: "5", packSize: "1", packUnit: "kg", amount: "1", amountUnit: "kg" })]
+  };
+
+  const at25 = Core.calculateDish(dish, { foodCostPct: 25 });
+  assert.equal(at25.foodCostPct, 25);
+  assert.equal(at25.foodCostRatio, 0.25);
+  assert.equal(at25.costPerServing, 2.5);
+  assert.equal(at25.exactPrice, 10);
+  assert.equal(at25.roundedPrice, 10);
+
+  const at30 = Core.calculateDish(dish, { foodCostPct: "30", roundingIncrement: 0.5 });
+  assert.equal(at30.foodCostPct, 30);
+  assert.ok(Math.abs(at30.exactPrice - 2.5 / 0.3) < 0.000000001);
+  assert.equal(at30.roundedPrice, 8.5);
+
+  const at100 = Core.calculateDish(dish, { foodCostPct: 100 });
+  assert.equal(at100.exactPrice, 2.5);
+
+  const defaults = Core.calculateDish(dish);
+  assert.equal(defaults.foodCostPct, 33);
+  [undefined, null, "", "abc", 0, -5, 100.01, 150].forEach((bad) => {
+    const calc = Core.calculateDish(dish, { foodCostPct: bad });
+    assert.equal(calc.foodCostPct, 33, "fallback for " + String(bad));
+    assert.ok(Math.abs(calc.exactPrice - defaults.exactPrice) < 0.000000001);
+  });
+
+  assert.equal(Core.normalizeFoodCostPct("28.5"), 28.5);
+  assert.equal(Core.normalizeFoodCostPct("0"), 33);
+  assert.equal(Core.normalizeFoodCostPct(""), 33);
+});
+
+test("normalizes recipe and dish kinds and food cost percentage in backups", () => {
+  let counter = 0;
+  const makeId = (prefix) => prefix + "-new-" + ++counter;
+  const backup = Core.normalizeBackup(
+    {
+      foodCostPct: 28.5,
+      dishes: [
+        { id: "sauce", name: "Sauce", ingredients: [] },
+        {
+          id: "main",
+          name: "Main",
+          kind: "dish",
+          ingredients: [{ id: "r", type: "recipe", recipeId: "sauce", amount: "1" }]
+        },
+        { id: "explicit", name: "Explicit recipe", kind: "recipe", ingredients: [] },
+        { id: "weird", name: "Weird", kind: "banana", ingredients: [] }
+      ]
+    },
+    makeId
+  );
+  assert.equal(backup.version, 3);
+  assert.equal(backup.foodCostPct, 28.5);
+  assert.equal(backup.dishes[0].kind, "recipe");
+  assert.equal(backup.dishes[1].kind, "dish");
+  assert.equal(backup.dishes[2].kind, "recipe");
+  assert.equal(backup.dishes[3].kind, "dish");
+
+  assert.equal(Core.normalizeBackup({ dishes: [] }, makeId).foodCostPct, null);
+  assert.equal(Core.normalizeBackup({ dishes: [], foodCostPct: 0 }, makeId).foodCostPct, null);
+  assert.equal(Core.normalizeBackup({ dishes: [], foodCostPct: 150 }, makeId).foodCostPct, null);
+  assert.equal(Core.normalizeBackup({ dishes: [], foodCostPct: "abc" }, makeId).foodCostPct, null);
+  assert.equal(Core.normalizeBackup({ dishes: [], foodCostPct: "33" }, makeId).foodCostPct, 33);
+});

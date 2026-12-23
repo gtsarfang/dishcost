@@ -2,7 +2,7 @@
   "id": "./",
   "name": "DishCost — Recipe costing",
   "short_name": "DishCost",
-  "description": "Work out the cost of a dish and the menu price to charge at 33% food cost.",
+  "description": "Work out the cost of a recipe or dish and the menu price to charge at your target food cost.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

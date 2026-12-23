@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>DishCost — Recipe costing</title>
-  <meta name="description" content="Work out the cost of a dish and the menu price to charge at 33% food cost.">
+  <meta name="description" content="Work out the cost of a recipe or dish and the menu price to charge at your target food cost.">
   <meta name="robots" content="noindex, nofollow">
   <meta name="theme-color" content="#173F35">
   <link rel="manifest" href="manifest.webmanifest">
@@ -23,23 +23,40 @@
         </div>
       </div>
 
+      <div class="library-tabs" role="tablist" aria-label="Recipes and final dishes">
+        <button id="tabDishes" class="library-tab" type="button" role="tab" aria-selected="true" aria-controls="savedList">
+          Final dishes <span id="dishCount" class="count-badge">0</span>
+        </button>
+        <button id="tabRecipes" class="library-tab" type="button" role="tab" aria-selected="false" aria-controls="savedList" tabindex="-1">
+          Recipes <span id="recipeCount" class="count-badge">0</span>
+        </button>
+      </div>
+
       <button id="newDishBtn" class="btn btn-primary btn-new" type="button">
         <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
-        New dish
+        <span id="newItemLabel">New dish</span>
       </button>
 
       <div class="sidebar-section">
         <div class="section-heading">
-          <span>Saved dishes</span>
-          <span id="dishCount" class="count-badge" aria-label="Saved dish count">0</span>
+          <span id="listHeading">Saved final dishes</span>
         </div>
-        <div id="savedList" class="saved-list"></div>
+        <div id="savedList" class="saved-list" role="tabpanel" aria-labelledby="tabDishes"></div>
       </div>
 
       <div class="sidebar-footer">
-        <div class="setting-row">
-          <label for="currencySelect">Currency</label>
-          <select id="currencySelect" class="select select-dark" aria-label="Currency"></select>
+        <div class="sidebar-settings">
+          <div class="setting-row">
+            <label for="foodCostPct">Food cost</label>
+            <div class="food-cost-field">
+              <input id="foodCostPct" type="number" min="1" max="100" step="any" inputmode="decimal" value="33" title="Target food cost percentage (1–100)">
+              <span aria-hidden="true">%</span>
+            </div>
+          </div>
+          <div class="setting-row">
+            <label for="currencySelect">Currency</label>
+            <select id="currencySelect" class="select select-dark" aria-label="Currency"></select>
+          </div>
         </div>
         <div class="sidebar-actions">
           <button id="exportBtn" class="btn btn-ghost" type="button">
@@ -63,8 +80,11 @@
     <main class="main">
       <header class="topbar">
         <div class="dish-heading">
-          <label class="eyebrow" for="dishName">Dish name</label>
-          <input id="dishName" class="dish-name-input" type="text" placeholder="Untitled dish" autocomplete="off" maxlength="120">
+          <select id="dishKind" class="kind-select" aria-label="Final dish or recipe">
+            <option value="dish">Dish name</option>
+            <option value="recipe">Recipe name</option>
+          </select>
+          <input id="dishName" class="dish-name-input" type="text" placeholder="Untitled dish" autocomplete="off" maxlength="120" aria-label="Name">
         </div>
         <div class="topbar-actions">
           <span id="saveStatus" class="save-status" role="status"><span class="save-dot" aria-hidden="true"></span>Saved</span>
@@ -120,7 +140,7 @@
             </div>
           </div>
 
-          <p class="editor-footnote">Units convert automatically within weight (g/kg/lb), volume (ml/L) and count (each). Cups aren’t converted to grams because that depends on the ingredient. Servings can be a count or a serving size (for example 180 g); with a serving size, the app divides it into the matching total weight, volume or each count. A recipe used as an ingredient is measured in its servings. Total weight adds up weight ingredients only; each and ml/L items are listed separately.</p>
+          <p class="editor-footnote">Units convert automatically within weight (mg, g, kg, oz, lb), volume (ml, cl, dl, L, tsp, tbsp, fl oz, cup, pt, qt, gal) and count (each). Weight is converted to grams for the total; volume is converted to millilitres but isn’t treated as weight, because grams depend on the ingredient. Servings can be a count or a serving size (for example 180 g); with a serving size, the app divides it into the matching total weight, volume or each count. A recipe used as an ingredient is measured in its servings. Total weight adds up weight ingredients only; each and volume items are listed separately.</p>
         </section>
 
         <aside class="summary" aria-label="Price summary">
@@ -133,17 +153,17 @@
             <p id="priceNote" class="price-note">Rounded up to nearest $0.50</p>
 
             <div class="cost-bar" aria-hidden="true">
-              <span class="cost-bar-food"></span>
-              <span class="cost-bar-other"></span>
+              <span id="foodBar" class="cost-bar-food"></span>
+              <span id="otherBar" class="cost-bar-other"></span>
             </div>
             <div class="cost-bar-labels" aria-hidden="true">
-              <span>Food 33%</span>
-              <span>Other 67%</span>
+              <span id="foodBarLabel">Food 33%</span>
+              <span id="otherBarLabel">Other 67%</span>
             </div>
 
             <dl class="summary-details">
               <div>
-                <dt>Minimum at 33%</dt>
+                <dt id="minimumLabel">Minimum at 33%</dt>
                 <dd id="minimumPrice">$0.00</dd>
               </div>
               <div>
@@ -166,7 +186,7 @@
 
             <p id="weightNote" class="weight-note" hidden></p>
             <p id="summaryHint" class="summary-hint">Add ingredient costs to see your price.</p>
-            <p class="formula-note">Price = cost per serving ÷ 0.33</p>
+            <p id="formulaNote" class="formula-note">Price = cost per serving ÷ 0.33</p>
           </div>
         </aside>
       </div>

@@ -4,16 +4,36 @@
 })(typeof globalThis !== "undefined" ? globalThis : this, function () {
   "use strict";
 
-  const TARGET_FOOD_COST = 0.33;
+  const DEFAULT_FOOD_COST_PCT = 33;
+  // Kept for older callers; the live target comes from the food cost percentage setting.
+  const TARGET_FOOD_COST = DEFAULT_FOOD_COST_PCT / 100;
 
+  // Weight factors are grams per unit, volume factors are millilitres per unit. Volume never converts to grams (density varies by ingredient).
   const UNITS = {
+    mg: { label: "mg", family: "weight", factor: 0.001 },
     g: { label: "g", family: "weight", factor: 1 },
     kg: { label: "kg", family: "weight", factor: 1000 },
+    oz: { label: "oz", family: "weight", factor: 28.349523125 },
     lb: { label: "lb", family: "weight", factor: 453.59237 },
     ml: { label: "ml", family: "volume", factor: 1 },
+    cl: { label: "cl", family: "volume", factor: 10 },
+    dl: { label: "dl", family: "volume", factor: 100 },
     l: { label: "L", family: "volume", factor: 1000 },
+    tsp: { label: "tsp", family: "volume", factor: 4.92892159375 },
+    tbsp: { label: "tbsp", family: "volume", factor: 14.78676478125 },
+    "fl oz": { label: "fl oz", family: "volume", factor: 29.5735295625 },
+    cup: { label: "cup", family: "volume", factor: 236.5882365 },
+    pt: { label: "pt", family: "volume", factor: 473.176473 },
+    qt: { label: "qt", family: "volume", factor: 946.352946 },
+    gal: { label: "gal", family: "volume", factor: 3785.411784 },
     each: { label: "each", family: "count", factor: 1 }
   };
+
+  const UNIT_FAMILIES = [
+    { id: "weight", label: "Weight" },
+    { id: "volume", label: "Volume" },
+    { id: "count", label: "Count" }
+  ];
 
   const DEFAULT_PACK_UNIT = "kg";
   const DEFAULT_AMOUNT_UNIT = "g";
@@ -39,6 +59,19 @@
 
   function unitFor(value, fallback) {
     return Object.prototype.hasOwnProperty.call(UNITS, value) ? value : fallback;
+  }
+
+  function normalizeFoodCostPct(value) {
+    const pct = parseNumber(value);
+    if (!Number.isFinite(pct) || pct <= 0 || pct > 100) return DEFAULT_FOOD_COST_PCT;
+    return pct;
+  }
+
+  function foodCostPctFromBackup(value) {
+    if (isBlank(value)) return null;
+    const pct = parseNumber(value);
+    if (!Number.isFinite(pct) || pct <= 0 || pct > 100) return null;
+    return pct;
   }
 
   function isRecipeRow(row) {
@@ -194,7 +227,9 @@
     const packUnitInfo = UNITS[packUnit];
     const amountUnitInfo = UNITS[amountUnit];
     if (packUnitInfo.family !== amountUnitInfo.family) {
-      return invalidResult("Pack and amount units must match (g/kg, ml/L, or each).");
+      return invalidResult(
+        "Pack and amount units must match: both weight (mg/g/kg/oz/lb), both volume (ml/cl/dl/L/tsp/tbsp/fl oz/cup/pt/qt/gal), or both each."
+      );
     }
 
     const cost =
@@ -288,9 +323,9 @@
       if (!(total > 0)) {
         const familyHint =
           unitInfo.family === "weight"
-            ? "weight ingredients (g/kg/lb)"
+            ? "weight ingredients (mg/g/kg/oz/lb)"
             : unitInfo.family === "volume"
-              ? "volume ingredients (ml/L)"
+              ? "volume ingredients (ml/L/cup/gal)"
               : "ingredients counted in each";
         return {
           valid: false,
@@ -316,6 +351,8 @@
       options && Number.isFinite(options.roundingIncrement) && options.roundingIncrement > 0
         ? options.roundingIncrement
         : 0.5;
+    const foodCostPct = normalizeFoodCostPct(options && options.foodCostPct);
+    const foodCostRatio = foodCostPct / 100;
     const dishId = typeof safeDish.id === "string" && safeDish.id ? safeDish.id : null;
 
     if (dishId && ctx.cache.has(dishId)) return ctx.cache.get(dishId);
@@ -347,7 +384,7 @@
     const servings = servingInfo.servings;
     const servingsValid = servingInfo.valid;
     const costPerServing = totalCost / servings;
-    const exactPrice = costPerServing / TARGET_FOOD_COST;
+    const exactPrice = costPerServing / foodCostRatio;
     const roundedPrice = roundUpTo(exactPrice, increment);
 
     const result = {
@@ -359,6 +396,8 @@
       servingsValid,
       servingsError: servingInfo.error,
       costPerServing,
+      foodCostPct,
+      foodCostRatio,
       exactPrice,
       roundedPrice,
       roundingIncrement: increment,
@@ -388,7 +427,14 @@
       cache: new Map(),
       stack: new Set()
     };
-    return calculateDishInternal(dish, { roundingIncrement: increment }, ctx);
+    return calculateDishInternal(
+      dish,
+      {
+        roundingIncrement: increment,
+        foodCostPct: options && options.foodCostPct
+      },
+      ctx
+    );
   }
 
   function isEmptyDish(dish) {
@@ -455,11 +501,19 @@
     };
   }
 
-  function normalizeDish(raw, makeId, seenDishIds, seenIngredientIds) {
+  function normalizeDish(raw, makeId, seenDishIds, seenIngredientIds, referencedRecipeIds) {
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
     let id = typeof raw.id === "string" && raw.id.trim() ? raw.id.trim().slice(0, 100) : "";
     if (!id || seenDishIds.has(id)) id = makeId("dish");
     seenDishIds.add(id);
+
+    // Older backups have no kind; dishes referenced as a recipe row become recipes so existing links stay in the Recipes tab.
+    const kind =
+      raw.kind === "recipe" || raw.kind === "dish"
+        ? raw.kind
+        : referencedRecipeIds && referencedRecipeIds.has(id)
+          ? "recipe"
+          : "dish";
 
     const ingredients = Array.isArray(raw.ingredients)
       ? raw.ingredients
@@ -470,6 +524,7 @@
     const now = new Date().toISOString();
     return {
       id,
+      kind,
       name: typeof raw.name === "string" ? raw.name.slice(0, 160) : "",
       servings: isBlank(raw.servings) ? "1" : toInputString(raw.servings),
       servingMode: raw.servingMode === "size" ? "size" : "count",
@@ -486,10 +541,26 @@
     if (!Array.isArray(data.dishes)) return null;
     if (typeof makeId !== "function") throw new Error("makeId is required");
 
+    const referencedRecipeIds = new Set();
+    data.dishes.forEach((dish) => {
+      if (!dish || typeof dish !== "object" || !Array.isArray(dish.ingredients)) return;
+      dish.ingredients.forEach((item) => {
+        if (
+          item &&
+          typeof item === "object" &&
+          item.type === "recipe" &&
+          typeof item.recipeId === "string" &&
+          item.recipeId.trim()
+        ) {
+          referencedRecipeIds.add(item.recipeId.trim());
+        }
+      });
+    });
+
     const seenDishIds = new Set();
     const seenIngredientIds = new Set();
     const dishes = data.dishes
-      .map((dish) => normalizeDish(dish, makeId, seenDishIds, seenIngredientIds))
+      .map((dish) => normalizeDish(dish, makeId, seenDishIds, seenIngredientIds, referencedRecipeIds))
       .filter(Boolean);
 
     const currency =
@@ -497,16 +568,24 @@
         ? data.currency
         : null;
 
-    return { version: 2, currency, dishes };
+    return {
+      version: 3,
+      currency,
+      foodCostPct: foodCostPctFromBackup(data.foodCostPct),
+      dishes
+    };
   }
 
   return {
     TARGET_FOOD_COST,
+    DEFAULT_FOOD_COST_PCT,
     UNITS,
+    UNIT_FAMILIES,
     DEFAULT_PACK_UNIT,
     DEFAULT_AMOUNT_UNIT,
     DEFAULT_SERVING_SIZE_UNIT,
     parseNumber,
+    normalizeFoodCostPct,
     rowHasAnyInput,
     ingredientCost,
     percentageOf,
